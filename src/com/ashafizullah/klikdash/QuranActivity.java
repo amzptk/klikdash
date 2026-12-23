@@ -69,6 +69,7 @@ public class QuranActivity extends Activity {
     TextView fsMeta, fsArab, fsLatin, fsIndo;
     PlayKey kPrevFs, kPlayFs, kNextFs;
     boolean fullScreen;
+    boolean fsControlsShown = true;
     /** Tombol navigasi layar penuh hilang sendiri bila layar tidak disentuh beberapa detik. */
     final Handler fsHandler = new Handler(Looper.getMainLooper());
     final Runnable fsHide = this::hideFsControls;
@@ -599,7 +600,7 @@ public class QuranActivity extends Activity {
     View buildFullScreen() {
         fsRoot = new LinearLayout(this);
         fsRoot.setOrientation(LinearLayout.VERTICAL);
-        fsRoot.setPadding(px(40), px(24), px(40), px(20));
+        fsRoot.setPadding(px(28), px(20), px(28), px(16));
         Theme.fill(fsRoot);
         fsRoot.setClickable(true);
         fsRoot.setVisibility(View.GONE);
@@ -619,7 +620,7 @@ public class QuranActivity extends Activity {
         fsArab.setTextColor(TEXT);
         fsArab.setGravity(Gravity.CENTER);
         fsArab.setTextDirection(View.TEXT_DIRECTION_RTL);
-        fsArab.setLineSpacing(0, 1.3f);
+        fsArab.setLineSpacing(0, 1.25f);
         fsArab.setIncludeFontPadding(true);
         fsRoot.addView(fsArab, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
@@ -665,6 +666,8 @@ public class QuranActivity extends Activity {
 
     void pokeFsControls() {
         if (fsTop == null) return;
+        boolean wasHidden = !fsControlsShown;
+        fsControlsShown = true;
         for (View v : new View[]{fsTop, fsControls}) {
             v.animate().cancel();
             v.setVisibility(View.VISIBLE);
@@ -672,14 +675,18 @@ public class QuranActivity extends Activity {
         }
         fsHandler.removeCallbacks(fsHide);
         fsHandler.postDelayed(fsHide, 3500);
+        if (wasHidden && fullScreen) refreshFullScreen();
     }
 
     void hideFsControls() {
-        if (!fullScreen || fsTop == null) return;
+        if (!fullScreen || fsTop == null || !fsControlsShown) return;
+        fsControlsShown = false;
         for (View v : new View[]{fsTop, fsControls}) {
             v.animate().alpha(0f).setDuration(350)
-                    .withEndAction(() -> v.setVisibility(View.INVISIBLE)).start();
+                    .withEndAction(() -> v.setVisibility(View.GONE)).start();
         }
+        // Ruang kepala+tombol kini bebas: hitung ulang supaya ayat memakai seluruh layar.
+        fsHandler.postDelayed(this::refreshFullScreen, 360);
     }
 
     /** Ketuk LAYAR PENUH: bila belum ada bacaan aktif, mulai putar surah yang tampil, lalu tampilkan ayatnya. */
@@ -761,27 +768,37 @@ public class QuranActivity extends Activity {
 
     /** Hitung ukuran huruf layar penuh dari lebar/tinggi layar saat ini (dp), bukan angka mati. */
     void fitFullScreen(String ar, String la, String id) {
-        float availW = Math.max(200, wDp - 80);                 // padding kiri-kanan 40+40
-        float availH = Math.max(160, hDp - 24 - 52 - 20 - 72 - 16); // kepala, tombol, padding
+        float availW = Math.max(200, wDp - 56);                 // padding kiri-kanan 28+28
+        // Saat tombol navigasi hilang, ruang kepala (52) + tombol (72+16) ikut dipakai ayat.
+        float availH = Math.max(160, hDp - 36 - (fsControlsShown ? 140 : 0));
         boolean hasLatin = showLatin && la != null, hasIndo = showIndo && id != null;
-        float subH = hasLatin || hasIndo ? availH * 0.30f : 0;
-        float arabH = availH - subH;
 
-        float arabSp = fitSp(ar, fArab, availW, arabH, 15, Math.min(150, Math.min(wDp, hDp) * 0.24f), 1.3f);
-        fsArab.setTextSize(TypedValue.COMPLEX_UNIT_SP, arabSp);
-
-        if (hasLatin && hasIndo) {
-            fsLatin.setTextSize(TypedValue.COMPLEX_UNIT_SP,
-                    fitSp(la, fSerif, availW, subH * 0.42f, 13, Math.min(30, arabSp * 0.34f), 1.2f));
-            fsIndo.setTextSize(TypedValue.COMPLEX_UNIT_SP,
-                    fitSp(id, fSerif, availW, subH * 0.58f - 10, 14, Math.min(34, arabSp * 0.38f), 1.3f));
-        } else if (hasLatin) {
-            fsLatin.setTextSize(TypedValue.COMPLEX_UNIT_SP,
-                    fitSp(la, fSerif, availW, subH, 13, Math.min(32, arabSp * 0.36f), 1.2f));
-        } else if (hasIndo) {
-            fsIndo.setTextSize(TypedValue.COMPLEX_UNIT_SP,
-                    fitSp(id, fSerif, availW, subH, 14, Math.min(36, arabSp * 0.40f), 1.3f));
+        // Latin/terjemahan diukur apa adanya (bukan jatah tetap 30%), sisanya semua untuk Arab.
+        float latinSp = 0, indoSp = 0, subH = 0;
+        if (hasLatin) {
+            latinSp = fitSp(la, fSerif, availW, availH * 0.16f, 12, Math.min(28, hDp * 0.055f), 1.2f);
+            subH += measureHeightDp(la, fSerif, latinSp, availW, 1.2f);
         }
+        if (hasIndo) {
+            indoSp = fitSp(id, fSerif, availW, availH * 0.24f, 13, Math.min(32, hDp * 0.062f), 1.3f);
+            subH += measureHeightDp(id, fSerif, indoSp, availW, 1.3f) + 10;
+        }
+        float arabH = Math.max(80, availH - subH);
+        float arabSp = fitSp(ar, fArab, availW, arabH, 15,
+                Math.min(190, Math.min(wDp, hDp) * 0.32f), 1.25f);
+        fsArab.setTextSize(TypedValue.COMPLEX_UNIT_SP, arabSp);
+        if (hasLatin) fsLatin.setTextSize(TypedValue.COMPLEX_UNIT_SP, latinSp);
+        if (hasIndo) fsIndo.setTextSize(TypedValue.COMPLEX_UNIT_SP, indoSp);
+    }
+
+    /** Tinggi teks (dp) pada ukuran huruf tertentu bila dibungkus selebar kotak. */
+    float measureHeightDp(String text, Typeface tf, float spSize, float wDpBox, float spacing) {
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTypeface(tf);
+        paint.setTextSize(spSize * sp);
+        StaticLayout layout = new StaticLayout(text, paint, Math.max(1, px(wDpBox)),
+                Layout.Alignment.ALIGN_CENTER, spacing, 0, true);
+        return layout.getHeight() / dp;
     }
 
     /** Ukuran huruf (sp) terbesar antara min dan max yang teksnya muat dalam kotak w×h dp. */
