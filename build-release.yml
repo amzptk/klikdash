@@ -1,0 +1,145 @@
+name: Build & Release APK
+
+# Build APK KlikDash fork amzptk di GitHub Actions lalu terbitkan sebagai Release.
+# - Manual: Actions -> Build & Release APK -> Run workflow (isi versi/tag bila perlu)
+# - Tag: push tag v* (mis. v1.12.3-layarpenuh)
+# - Push file workflow ini ke main juga menjalankan build pertama.
+#
+# Tanda tangan APK: isi secret KLIKDASH_KEYSTORE_BASE64 (isi klikdash.keystore
+# dalam base64) dan KLIKDASH_KS_PASS supaya tanda tangan sama di tiap rilis.
+# Tanpa secret itu, workflow membuat keystore sementara dan tanda tangan APK
+# berubah di tiap build (harus uninstall sebelum pasang versi berikutnya).
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Version name APK"
+        required: true
+        default: "1.12.3-layarpenuh"
+      version_code:
+        description: "Version code APK"
+        required: true
+        default: "91"
+      tag:
+        description: "Tag rilis"
+        required: true
+        default: "v1.12.3-layarpenuh"
+  push:
+    tags: ["v*"]
+    branches: ["main"]
+    paths: [".github/workflows/build-release.yml"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Pasang Android SDK yang dibutuhkan build.sh
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "build-tools;36.0.0" "platforms;android-35"
+
+      - name: Tentukan versi
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "name=${{ inputs.version_name }}" >> "$GITHUB_OUTPUT"
+            echo "code=${{ inputs.version_code }}" >> "$GITHUB_OUTPUT"
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.ref_type }}" = "tag" ]; then
+            echo "name=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            echo "code=91" >> "$GITHUB_OUTPUT"
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=1.12.3-layarpenuh" >> "$GITHUB_OUTPUT"
+            echo "code=91" >> "$GITHUB_OUTPUT"
+            echo "tag=v1.12.3-layarpenuh" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Siapkan keystore penandatangan
+        env:
+          KS_B64: ${{ secrets.KLIKDASH_KEYSTORE_BASE64 }}
+          KS_PASS_SECRET: ${{ secrets.KLIKDASH_KS_PASS }}
+        run: |
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASS_SECRET" ]; then
+            echo "$KS_B64" | base64 -d > klikdash.keystore
+            echo "KLIKDASH_KS_PASS=$KS_PASS_SECRET" >> "$GITHUB_ENV"
+            echo "Memakai keystore dari secret (tanda tangan konsisten)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            PASS=$(openssl rand -base64 36 | tr -d '/+=\n' | cut -c1-28)
+            export KLIKDASH_KS_PASS="$PASS"
+            keytool -genkeypair -keystore klikdash.keystore \
+              -storepass:env KLIKDASH_KS_PASS -keypass:env KLIKDASH_KS_PASS \
+              -alias klikdash -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=KlikDash amzptk" > /dev/null 2>&1
+            echo "KLIKDASH_KS_PASS=$PASS" >> "$GITHUB_ENV"
+            echo "PERINGATAN: secret keystore belum diisi, APK ditandatangani keystore sementara." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Build APK
+        env:
+          VERSION_NAME: ${{ steps.ver.outputs.name }}
+          VERSION_CODE: ${{ steps.ver.outputs.code }}
+        run: ./build.sh release
+
+      - name: Siapkan berkas rilis dan keterangan
+        id: rel
+        run: |
+          APK="build/klikdash-${{ steps.ver.outputs.name }}.apk"
+          sha256sum "$APK" > "$APK.sha256"
+          cat > release-notes.md <<'EOF'
+          ## KlikDash ${{ steps.ver.outputs.name }} — ayat layar penuh
+
+          Fork [ashafizullah/klikdash](https://github.com/ashafizullah/klikdash) (upstream 1.12.3) dengan tambahan fitur ayat Al-Qur'an layar penuh.
+
+          ### Yang baru
+          - Tombol **⛶ LAYAR PENUH** di pemutar Al-Qur'an: ayat yang sedang diputar tampil memenuhi layar dan otomatis mengikuti ayat berikutnya, termasuk saat basmalah dibaca.
+          - Ukuran huruf Arab dihitung dari lebar dan tinggi layar serta panjang ayat — ayat pendek tampil sangat besar, ayat panjang tetap utuh tanpa scroll.
+          - Latin dan terjemahan menyesuaikan sisa ruang, mengikuti pengaturan LATIN/TERJEMAH yang aktif.
+          - Ada tombol sebelumnya/putar-jeda/berikutnya, tombol TUTUP, tombol Back menutupnya, dan layar tetap menyala selama mode ini terbuka.
+
+          ### Pasang
+          1. Salin APK ke flashdisk, buka lewat file manager headunit, ketuk INSTALL lalu OPEN.
+          2. Jadikan tampilan utama, lalu buka Al-Qur'an dan unduh teksnya sekali saat ada internet.
+          3. Putar ayat, lalu ketuk **⛶ LAYAR PENUH**.
+
+          ### Catatan
+          - APK fork ini ditandatangani kunci fork amzptk, bukan kunci resmi upstream. Kalau KlikDash resmi sudah terpasang, uninstall dulu sebelum memasang APK ini.
+          - Android 7.0 atau lebih baru; dirancang untuk headunit landscape, misalnya 1280x720.
+          - Berkas `.sha256` untuk memeriksa keutuhan unduhan.
+          EOF
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: klikdash-${{ steps.ver.outputs.name }}
+          path: |
+            ${{ steps.rel.outputs.apk }}
+            ${{ steps.rel.outputs.apk }}.sha256
+
+      - name: Terbitkan Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          APK: ${{ steps.rel.outputs.apk }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" "$APK.sha256" --clobber
+            gh release edit "$TAG" --title "KlikDash ${{ steps.ver.outputs.name }} — ayat layar penuh" --notes-file release-notes.md
+          else
+            gh release create "$TAG" "$APK" "$APK.sha256" \
+              --title "KlikDash ${{ steps.ver.outputs.name }} — ayat layar penuh" \
+              --notes-file release-notes.md
+          fi
