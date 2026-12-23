@@ -22,6 +22,10 @@
     <string name="dzikir_after">WHEN A READING FINISHES</string>
     <string name="dzikir_hint_continue">Each reading plays as many times as its count and the counter goes up with it, then playback moves on to the next unfinished reading until the dhikr is complete.</string>
     <string name="dzikir_hint_single">The selected reading plays as many times as its count, then stops. Pick another reading from the list and tap PLAY.</string>
+    <string name="dzikir_source_caption">AUDIO SOURCE</string>
+    <string name="dzikir_source_bawaan">BUILT-IN</string>
+    <string name="dzikir_source_muflih">USTADZ MUFLIH SAFITRA</string>
+    <string name="dzikir_audio_credit_muflih">Recordings by Ustadz Muflih Safitra, M.Sc. (official channel @dzikirmuflihsafitra), included in the app.</string>
     <string name="dzikir_audio_caption">AUDIO</string>
     <string name="dzikir_audio_redownload">DOWNLOAD AUDIO AGAIN</string>
     <string name="dzikir_audio_busy">DOWNLOADING…</string>

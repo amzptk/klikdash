@@ -33,6 +33,30 @@ final class DzikirAudio {
     static final String BASE = "https://raw.githubusercontent.com/ashafizullah/klikdash/main/audio/dzikir/";
     static final String ALAFASY = "https://everyayah.com/data/Alafasy_128kbps/";
     static final String QURAN = "alafasy/";
+    /** Sumber pilihan: rekaman Ustadz Muflih Safitra, potongan per bacaan di assets/dzikir-muflih. */
+    static final String MUFLIH = "muflih/";
+
+    static boolean muflih(Context c) { return "muflih".equals(prefs(c).getString("source", "muflih")); }
+
+    static void setSource(Context c, boolean muflih) {
+        prefs(c).edit().putString("source", muflih ? "muflih" : "bawaan").apply();
+        clips = null;
+        ready = false;
+        update = false;
+    }
+
+    /** Nama potongan sumber Muflih untuk satu bacaan: ayat/surat jadi satu potongan, lainnya nama rekamannya. */
+    static String[] muflihClips(String[] audio) {
+        if (audio.length == 0) return audio;
+        String first = audio[0];
+        if (first.endsWith("audhubillah")) return new String[]{MUFLIH + "ayat_kursi"};
+        if (audio.length > 1 && audio[1].startsWith(QURAN)) {
+            String surah = audio[1].substring(QURAN.length(), QURAN.length() + 3);
+            String name = "112".equals(surah) ? "al_ikhlas" : "113".equals(surah) ? "al_falaq" : "an_nas";
+            return new String[]{MUFLIH + name};
+        }
+        return new String[]{MUFLIH + first};
+    }
 
     // Status unduhan, dibaca UI lewat DzikirService.listeners (thread utama).
     static boolean downloading, failed, update;
@@ -61,6 +85,7 @@ final class DzikirAudio {
 
     /** File untuk satu potongan audio di field "audio" dzikir.json: "alafasy/002255" atau nama rekaman. */
     static File file(Context c, String clip) {
+        if (clip.startsWith(MUFLIH)) return new File(dir(c), "muflih/" + clip.substring(MUFLIH.length()) + ".mp3");
         if (!clip.startsWith(QURAN)) return new File(dir(c), clip + ".mp3");
         if (quranDir == null) quranDir = QuranService.audioDir(c);
         return new File(quranDir, clip.substring(QURAN.length()) + ".mp3");
@@ -79,7 +104,10 @@ final class DzikirAudio {
             JSONArray arr = d.optJSONArray(p);
             for (int i = 0; arr != null && i < arr.length(); i++) {
                 JSONArray a = arr.optJSONObject(i).optJSONArray("audio");
-                for (int k = 0; a != null && k < a.length(); k++) s.add(a.optString(k));
+                String[] audio = new String[a != null ? a.length() : 0];
+                for (int k = 0; k < audio.length; k++) audio[k] = a.optString(k);
+                if (muflih(c)) audio = muflihClips(audio);
+                for (String clip : audio) s.add(clip);
             }
         }
         if (!s.isEmpty()) clips = java.util.Collections.unmodifiableSet(s);
@@ -111,6 +139,21 @@ final class DzikirAudio {
         new Thread(() -> {
             boolean ok = true;
             try {
+                if (muflih(c)) {
+                    List<String> todo = new ArrayList<>();
+                    for (String clip : clips(c)) if (all || !file(c, clip).exists()) todo.add(clip);
+                    main.post(() -> { total = todo.size(); DzikirService.notifyListeners(); });
+                    for (String clip : todo) {
+                        File dst = file(c, clip);
+                        if (dst.getParentFile() != null) dst.getParentFile().mkdirs();
+                        try (InputStream in = c.getAssets().open("dzikir-muflih/" + clip.substring(MUFLIH.length()) + ".mp3");
+                             OutputStream out = new FileOutputStream(dst)) {
+                            byte[] buf = new byte[32768];
+                            for (int k; (k = in.read(buf)) > 0; ) out.write(buf, 0, k);
+                        }
+                        main.post(() -> { done++; DzikirService.notifyListeners(); });
+                    }
+                } else {
                 JSONObject index = new JSONObject(QuranData.fetch(BASE + "index.json")).getJSONObject("files");
                 SharedPreferences p = prefs(c);
                 List<String> todo = new ArrayList<>();
@@ -134,6 +177,7 @@ final class DzikirAudio {
                     if (meta != null) p.edit().putString("sha_" + clip, meta.getString("sha1")).apply();
                     main.post(() -> { done++; DzikirService.notifyListeners(); });
                 }
+                }
             } catch (Exception e) {
                 android.util.Log.w("KlikDash", "Unduh audio dzikir gagal", e);
                 ok = false;
@@ -151,6 +195,7 @@ final class DzikirAudio {
 
     /** Cek di latar apakah ada rekaman yang diperbaiki di repo; hasilnya di {@link #update}. Offline: diam saja. */
     static void checkUpdate(Context ctx) {
+        if (muflih(ctx)) return;
         long now = android.os.SystemClock.uptimeMillis();
         if (downloading || (checkedAt >= 0 && now - checkedAt < CHECK_EVERY)) return;
         checkedAt = now;

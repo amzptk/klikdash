@@ -234,6 +234,7 @@ public class DzikirActivity extends Activity {
             JSONArray a = o.optJSONArray("audio");
             it.audio = new String[a != null ? a.length() : 0];
             for (int k = 0; k < it.audio.length; k++) it.audio[k] = a.optString(k);
+            if (DzikirAudio.muflih(c)) it.audio = DzikirAudio.muflihClips(it.audio);
             list.add(it);
         }
         return list;
@@ -390,6 +391,20 @@ public class DzikirActivity extends Activity {
             one.setOn(DzikirService.single);
             box.addView(chipRow(cont, one));
             box.addView(hint(getString(DzikirService.single ? R.string.dzikir_hint_single : R.string.dzikir_hint_continue)));
+            box.addView(caption(getString(R.string.dzikir_source_caption)));
+            Key bawaan = chip(getString(R.string.dzikir_source_bawaan), () -> {
+                DzikirAudio.setSource(this, false);
+                if (!DzikirAudio.ready(this)) DzikirAudio.download(this, false);
+                fill[0].run(); refreshPlayer();
+            });
+            bawaan.setOn(!DzikirAudio.muflih(this));
+            Key muflih = chip(getString(R.string.dzikir_source_muflih), () -> {
+                DzikirAudio.setSource(this, true);
+                if (!DzikirAudio.ready(this)) DzikirAudio.download(this, false);
+                fill[0].run(); refreshPlayer();
+            });
+            muflih.setOn(DzikirAudio.muflih(this));
+            box.addView(chipRow(bawaan, muflih));
             box.addView(caption(getString(R.string.dzikir_audio_caption)));
             Key dl = chip(getString(DzikirAudio.downloading ? R.string.dzikir_audio_busy : R.string.dzikir_audio_redownload), () -> {
                 DzikirAudio.download(this, true);
@@ -397,7 +412,7 @@ public class DzikirActivity extends Activity {
                 fill[0].run();
             });
             box.addView(chipRow(dl));
-            box.addView(hint(getString(R.string.dzikir_audio_credit)));
+            box.addView(hint(getString(DzikirAudio.muflih(this) ? R.string.dzikir_audio_credit_muflih : R.string.dzikir_audio_credit)));
         };
         fill[0].run();
         audioDialog = fill[0];

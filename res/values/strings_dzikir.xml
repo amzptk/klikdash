@@ -24,6 +24,10 @@
     <string name="dzikir_after">SETELAH BACAAN SELESAI DIPUTAR</string>
     <string name="dzikir_hint_continue">Tiap bacaan diputar sebanyak hitungannya dan penghitung ikut bertambah, lalu lanjut ke bacaan berikutnya yang belum selesai sampai dzikir selesai.</string>
     <string name="dzikir_hint_single">Bacaan yang dipilih diputar sebanyak hitungannya, lalu berhenti. Pilih bacaan lain di daftar dan ketuk PUTAR.</string>
+    <string name="dzikir_source_caption">SUMBER AUDIO</string>
+    <string name="dzikir_source_bawaan">BAWAAN</string>
+    <string name="dzikir_source_muflih">USTADZ MUFLIH SAFITRA</string>
+    <string name="dzikir_audio_credit_muflih">Rekaman Ustadz Muflih Safitra, M.Sc. (kanal resmi @dzikirmuflihsafitra), sudah termasuk di aplikasi.</string>
     <string name="dzikir_audio_caption">AUDIO</string>
     <string name="dzikir_audio_redownload">UNDUH ULANG AUDIO</string>
     <string name="dzikir_audio_busy">SEDANG MENGUNDUH…</string>
