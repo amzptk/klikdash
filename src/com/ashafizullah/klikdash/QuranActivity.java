@@ -78,11 +78,12 @@ public class QuranActivity extends Activity {
     int[] fsWordStart, fsWordEnd;
     float[] fsWordCum;
     int fsWordIndex = -1;
+    int fsLastPos = -1;
     final Runnable fsTick = new Runnable() {
         @Override public void run() {
             if (!fullScreen) return;
             highlightWord();
-            fsHandler.postDelayed(this, 120);
+            fsHandler.postDelayed(this, 50);
         }
     };
     /** Tombol navigasi layar penuh hilang sendiri bila layar tidak disentuh beberapa detik. */
@@ -823,28 +824,48 @@ public class QuranActivity extends Activity {
         }
     }
 
+    /** Campur dua warna ARGB secara halus (t 0..1). */
+    static int lerpColor(int from, int to, float t) {
+        t = Math.max(0f, Math.min(1f, t));
+        int a = (int) (((from >> 24) & 0xFF) + (((to >> 24) & 0xFF) - ((from >> 24) & 0xFF)) * t);
+        int r = (int) (((from >> 16) & 0xFF) + (((to >> 16) & 0xFF) - ((from >> 16) & 0xFF)) * t);
+        int g = (int) (((from >> 8) & 0xFF) + (((to >> 8) & 0xFF) - ((from >> 8) & 0xFF)) * t);
+        int b = (int) ((from & 0xFF) + ((to & 0xFF) - (from & 0xFF)) * t);
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
     /**
-     * Warnai kata yang sedang dibaca murotal (kuning), yang sudah lewat (redup), sisanya krem.
+     * Warnai kata mengikuti murotal secara mulus seperti lirik: kata yang sedang dibaca bergradasi
+     * krem ke kuning selama kata itu dibaca, lalu memudar ke redup saat kata berikutnya mulai.
      * File audio per ayat tidak membawa cap waktu per kata, jadi posisi kata diperkirakan dari
      * proporsi bobot kata terhadap durasi file — dekat dengan bacaan, bukan cap waktu persis.
      */
     void highlightWord() {
         if (fsArab == null || fsWordCum == null || fsWordCum.length == 0) return;
-        int idx = -1;
         int dur = QuranService.durationMs(), pos = QuranService.positionMs();
-        if (QuranService.active && dur > 0) {
-            float frac = Math.max(0f, Math.min(1f, (pos - 150f) / Math.max(1f, dur - 450f)));
-            idx = fsWordCum.length - 1;
-            for (int k = 0; k < fsWordCum.length; k++) {
-                if (frac <= fsWordCum[k]) { idx = k; break; }
-            }
+        if (!QuranService.active || dur <= 0) {
+            if (fsWordIndex != -1) { fsWordIndex = -1; fsLastPos = -1; fsArab.setText(fsArabText); }
+            return;
         }
-        if (idx == fsWordIndex) return;
-        fsWordIndex = idx;
-        if (idx < 0) { fsArab.setText(fsArabText); return; }
+        if (pos == fsLastPos) return;   // dijeda: tidak perlu menggambar ulang
+        fsLastPos = pos;
+        float frac = Math.max(0f, Math.min(1f, (pos - 150f) / Math.max(1f, dur - 450f)));
         SpannableString span = new SpannableString(fsArabText);
+        float prev = 0f;
         for (int k = 0; k < fsWordCum.length; k++) {
-            int color = k < idx ? DIM : k == idx ? AMBER : TEXT;
+            float start = prev, end = fsWordCum[k];
+            prev = end;
+            int color;
+            if (frac < start) {
+                color = TEXT;
+            } else if (frac <= end) {
+                float t = end > start ? (frac - start) / (end - start) : 1f;
+                color = lerpColor(TEXT, AMBER, (float) Math.pow(t, 0.65)); // cepat menyala, lalu penuh
+                fsWordIndex = k;
+            } else {
+                float fade = Math.min(0.012f, (end - start) * 0.8f); // memudar sesaat sesudah lewat
+                color = lerpColor(AMBER, DIM, fade > 0 ? (frac - end) / fade : 1f);
+            }
             span.setSpan(new ForegroundColorSpan(color), fsWordStart[k], fsWordEnd[k],
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
