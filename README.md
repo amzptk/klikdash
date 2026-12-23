@@ -48,7 +48,9 @@ stock launcher renders a 3D animation nonstop (~40% CPU).
   rearrange by long-pressing (show 12, 9, 6 or 4 shortcuts: with fewer shortcuts the clock and the shortcuts are bigger and easier to read).
 - **Prayer times:** offline, Kemenag method (JAKIM in Malaysia), location from GPS, live countdown to the next prayer.
 - **Al-Qur'an:** all 114 surahs with Kemenag text and translation, verse-by-verse recitation by Mishary Rashid
-  Alafasy, readable offline.
+  Alafasy, readable offline. While a verse plays, the player's **FULL SCREEN** button shows the verse being
+  recited across the whole screen, with Arabic, transliteration, and translation font sizes fitted to the
+  screen size and the verse length.
 - **Dhikr:** morning and evening readings with a guided counter, and audio that keeps playing in the background while
   you drive (each reading repeats as many times as its count and the counter follows along).
 - **Player notch:** while the recitation, the dhikr or music from another app (Spotify, YouTube Music, ...) plays, a

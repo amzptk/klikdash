@@ -31,6 +31,8 @@
     <string name="quran_audio_missing">NO AUDIO YET  ·  CONNECT TO THE INTERNET TO DOWNLOAD</string>
     <string name="quran_audio_buffering">DOWNLOADING AUDIO…</string>
     <string name="quran_now_playing">%1$s  ·  VERSE %2$d / %3$d</string>
+    <string name="quran_fullscreen">FULL SCREEN</string>
+    <string name="quran_close">CLOSE</string>
     <string name="quran_reading">▶ PLAYING</string>
 
     <string name="quran_mode_title">Recitation playback</string>

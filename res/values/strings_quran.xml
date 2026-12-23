@@ -32,6 +32,8 @@
     <string name="quran_audio_missing">AUDIO BELUM ADA  ·  SAMBUNGKAN INTERNET UNTUK MENGUNDUH</string>
     <string name="quran_audio_buffering">MENGUNDUH AUDIO…</string>
     <string name="quran_now_playing">%1$s  ·  AYAT %2$d / %3$d</string>
+    <string name="quran_fullscreen">LAYAR PENUH</string>
+    <string name="quran_close">TUTUP</string>
     <string name="quran_reading">▶ DIBACA</string>
 
     <!-- Dialog mode pemutaran -->
