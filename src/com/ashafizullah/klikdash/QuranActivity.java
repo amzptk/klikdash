@@ -432,6 +432,12 @@ public class QuranActivity extends Activity {
         LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(WRAP, px(48));
         il.leftMargin = px(10);
         hdr.addView(cIndo, il);
+        // Layar penuh: ikon saja, persegi setinggi chip lain, di samping TERJEMAH.
+        cFull = chip("⛶", this::openFullScreen).textSp(20);
+        cFull.setContentDescription(getString(R.string.quran_fullscreen));
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(px(48), px(48));
+        fl.leftMargin = px(10);
+        hdr.addView(cFull, fl);
         right.addView(hdr);
         right.addView(rule(), new LinearLayout.LayoutParams(MATCH, px(1)));
 
@@ -478,14 +484,6 @@ public class QuranActivity extends Activity {
         npSub.setPadding(0, px(6), 0, 0);
         np.addView(npSub);
         bar.addView(np, new LinearLayout.LayoutParams(0, WRAP, 1f));
-
-        // Pilihan layar penuh untuk ayat yang sedang diputar (juga memulai putaran bila belum ada).
-        // Selalu berlabel dan menyala amber: ikon ⛶ saja mudah terlewat di layar sempit/emulator.
-        cFull = chip("⛶  " + getString(R.string.quran_fullscreen), this::openFullScreen);
-        cFull.setOn(true);
-        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(WRAP, px(64));
-        fl.rightMargin = px(12);
-        bar.addView(cFull, fl);
 
         kPrev = new PlayKey(PlayKey.PREV, () -> QuranService.send(this, QuranService.ACTION_PREV));
         kPlay = new PlayKey(PlayKey.PLAY, this::togglePlay);
