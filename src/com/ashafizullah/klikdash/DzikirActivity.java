@@ -8,15 +8,22 @@ import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Layout;
+import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.WindowManager;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -76,7 +83,13 @@ public class DzikirActivity extends Activity {
     ItemAdapter adapter;
     TextView step, arab, latin, meaning, note, title, npSub;
     ScrollView scroll;
-    Key cPagi, cPetang, cMode, kPlay;
+    Key cPagi, cPetang, cMode, kPlay, cFull, kPlayFs;
+    // Layar penuh bacaan dzikir: teks Arab sebesar yang muat, tombol hilang sendiri tanpa sentuhan.
+    LinearLayout fsRoot, fsTop, fsControls;
+    TextView fsMeta, fsArab, fsLatin, fsMeaning;
+    boolean fullScreen, fsControlsShown = true;
+    final Handler fsHandler = new Handler(Looper.getMainLooper());
+    final Runnable fsHide = this::hideFsControls;
     Counter counter;
     /** Bacaan pemutar yang terakhir diikuti tampilan; -1: ikuti lagi (halaman baru tampil). */
     int followed = -1;
@@ -400,6 +413,8 @@ public class DzikirActivity extends Activity {
             if (ready) { DzikirService.play(this, period, cur); return; }
         }
         kPlay.setLabel(getString(playingHere() ? R.string.dzikir_pause : R.string.dzikir_play));
+        if (cFull != null) cFull.setOn(playingHere());
+        refreshFullScreen();
         cMode.setLabel(getString(DzikirService.single ? R.string.dzikir_mode_single : R.string.dzikir_mode_continue));
         cMode.setOn(DzikirService.single);
         int color = AMBER;
@@ -555,6 +570,12 @@ public class DzikirActivity extends Activity {
         kPlay = new Key(this, fMonoBold, getString(R.string.dzikir_play), true, this::togglePlay).textSp(12);
         kPlay.minWidth = px(narrow ? 110 : 150);
         player.addView(kPlay, new LinearLayout.LayoutParams(WRAP, px(48)));
+        // Layar penuh: ikon saja, persegi setinggi tombol PUTAR/JEDA, tepat di sampingnya.
+        cFull = chip("⛶", this::openFullScreen).textSp(20);
+        cFull.setContentDescription(getString(R.string.quran_fullscreen));
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(px(48), px(48));
+        fl.leftMargin = px(10);
+        player.addView(cFull, fl);
         right.addView(player, new LinearLayout.LayoutParams(MATCH, px(64)));
 
         LinearLayout bar = new LinearLayout(this);
@@ -573,7 +594,166 @@ public class DzikirActivity extends Activity {
                 new LinearLayout.LayoutParams(narrow ? px(72) : WRAP, px(72)));
         right.addView(bar, new LinearLayout.LayoutParams(MATCH, px(96)));
         row.addView(right, portrait ? new LinearLayout.LayoutParams(MATCH, 0, 1f) : new LinearLayout.LayoutParams(0, MATCH, 1f));
-        return row;
+        FrameLayout root = new FrameLayout(this);
+        root.addView(row, new FrameLayout.LayoutParams(MATCH, MATCH));
+        root.addView(buildFullScreen(), new FrameLayout.LayoutParams(MATCH, MATCH));
+        return root;
+    }
+
+    // ---------------------------------------------------------------- layar penuh
+
+    View buildFullScreen() {
+        fsRoot = new LinearLayout(this);
+        fsRoot.setOrientation(LinearLayout.VERTICAL);
+        fsRoot.setPadding(px(28), px(20), px(28), px(16));
+        Theme.fill(fsRoot);
+        fsRoot.setClickable(true);
+        fsRoot.setVisibility(View.GONE);
+
+        LinearLayout top = fsTop = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        fsMeta = text("", fMonoBold, 13, AMBER);
+        fsMeta.setLetterSpacing(0.2f);
+        top.addView(fsMeta, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        top.addView(chip("✕  " + getString(R.string.quran_close), this::closeFullScreen),
+                new LinearLayout.LayoutParams(WRAP, px(52)));
+        fsRoot.addView(top);
+
+        fsArab = new TextView(this);
+        fsArab.setTypeface(fArab);
+        fsArab.setTextColor(TEXT);
+        fsArab.setGravity(Gravity.CENTER);
+        fsArab.setTextDirection(View.TEXT_DIRECTION_RTL);
+        fsArab.setLineSpacing(0, 1.25f);
+        fsRoot.addView(fsArab, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        fsLatin = serif(15, AMBER & 0xCCFFFFFF);
+        fsLatin.setGravity(Gravity.CENTER);
+        fsRoot.addView(fsLatin, margin(6));
+        fsMeaning = serif(17, SOFT);
+        fsMeaning.setGravity(Gravity.CENTER);
+        fsRoot.addView(fsMeaning, margin(8));
+
+        LinearLayout controls = fsControls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER);
+        controls.addView(chip("‹", () -> stepBy(-1)), new LinearLayout.LayoutParams(px(92), px(64)));
+        kPlayFs = new Key(this, fMonoBold, getString(R.string.dzikir_play), true, this::togglePlay).textSp(12);
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(px(150), px(64));
+        pl.leftMargin = px(10);
+        pl.rightMargin = px(10);
+        controls.addView(kPlayFs, pl);
+        controls.addView(chip("›", () -> stepBy(1)), new LinearLayout.LayoutParams(px(92), px(64)));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(MATCH, px(64));
+        cl.topMargin = px(14);
+        fsRoot.addView(controls, cl);
+        return fsRoot;
+    }
+
+    void openFullScreen() {
+        if (items.isEmpty()) return;
+        fullScreen = true;
+        fsRoot.setVisibility(View.VISIBLE);
+        pokeFsControls();
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        refreshFullScreen();
+    }
+
+    void closeFullScreen() {
+        fullScreen = false;
+        fsHandler.removeCallbacks(fsHide);
+        fsRoot.setVisibility(View.GONE);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        Theme.apply(this);
+    }
+
+    @Override public void onBackPressed() {
+        if (fullScreen) closeFullScreen();
+        else super.onBackPressed();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (fullScreen && e.getActionMasked() == MotionEvent.ACTION_DOWN) pokeFsControls();
+        return super.dispatchTouchEvent(e);
+    }
+
+    void pokeFsControls() {
+        if (fsTop == null) return;
+        boolean wasHidden = !fsControlsShown;
+        fsControlsShown = true;
+        for (View v : new View[]{fsTop, fsControls}) {
+            v.animate().cancel();
+            v.setVisibility(View.VISIBLE);
+            v.setAlpha(1f);
+        }
+        fsHandler.removeCallbacks(fsHide);
+        fsHandler.postDelayed(fsHide, 3500);
+        if (wasHidden && fullScreen) refreshFullScreen();
+    }
+
+    void hideFsControls() {
+        if (!fullScreen || fsTop == null || !fsControlsShown) return;
+        fsControlsShown = false;
+        for (View v : new View[]{fsTop, fsControls}) {
+            v.animate().alpha(0f).setDuration(350)
+                    .withEndAction(() -> v.setVisibility(View.GONE)).start();
+        }
+        fsHandler.postDelayed(this::refreshFullScreen, 360);
+    }
+
+    /** Isi layar penuh mengikuti bacaan yang diputar/ditampilkan; huruf Arab sebesar yang muat. */
+    void refreshFullScreen() {
+        if (!fullScreen || fsRoot == null || items.isEmpty()) return;
+        int i = here() ? Math.min(DzikirService.index, items.size() - 1) : cur;
+        Item it = items.get(i);
+        fsMeta.setText(getString(R.string.dzikir_step, i + 1, items.size(),
+                it.title.toUpperCase(Lang.locale()), it.count));
+        fsArab.setText(it.arabic);
+        fsLatin.setText(it.latin);
+        fsMeaning.setText(it.meaning);
+        if (kPlayFs != null) kPlayFs.setLabel(getString(playingHere() ? R.string.dzikir_pause : R.string.dzikir_play));
+        float availW = Math.max(200, wDp - 56);
+        float availH = Math.max(160, hDp - 36 - (fsControlsShown ? 130 : 0));
+        float latinSp = fitSp(it.latin, fSerif, availW, availH * 0.14f, 12, Math.min(26, hDp * 0.05f), 1.3f);
+        float meaningSp = fitSp(it.meaning, fSerif, availW, availH * 0.22f, 13, Math.min(30, hDp * 0.058f), 1.3f);
+        fsLatin.setTextSize(TypedValue.COMPLEX_UNIT_SP, latinSp);
+        fsMeaning.setTextSize(TypedValue.COMPLEX_UNIT_SP, meaningSp);
+        float subH = measureHeightDp(it.latin, fSerif, latinSp, availW, 1.3f)
+                + measureHeightDp(it.meaning, fSerif, meaningSp, availW, 1.3f) + 14;
+        fsArab.setTextSize(TypedValue.COMPLEX_UNIT_SP, fitSp(it.arabic, fArab, availW,
+                Math.max(80, availH - subH), 15, Math.min(170, Math.min(wDp, hDp) * 0.30f), 1.25f));
+    }
+
+    float fitSp(String text, Typeface tf, float wDpBox, float hDpBox, float min, float max, float spacing) {
+        if (text == null || text.isEmpty() || max <= min) return min;
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTypeface(tf);
+        float lo = min, hi = max;
+        for (int i = 0; i < 18; i++) {
+            float mid = (lo + hi) / 2f;
+            paint.setTextSize(mid * sp);
+            StaticLayout layout = new StaticLayout(text, paint, Math.max(1, px(wDpBox)),
+                    Layout.Alignment.ALIGN_CENTER, spacing, 0, true);
+            if (layout.getHeight() <= hDpBox * dp) lo = mid;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    float measureHeightDp(String text, Typeface tf, float spSize, float wDpBox, float spacing) {
+        if (text == null || text.isEmpty()) return 0;
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTypeface(tf);
+        paint.setTextSize(spSize * sp);
+        return new StaticLayout(text, paint, Math.max(1, px(wDpBox)),
+                Layout.Alignment.ALIGN_CENTER, spacing, 0, true).getHeight() / dp;
     }
 
     // ---------------------------------------------------------------- helpers
