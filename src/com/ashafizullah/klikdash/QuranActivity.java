@@ -9,12 +9,15 @@ import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.text.Layout;
+import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
@@ -54,10 +57,15 @@ public class QuranActivity extends Activity {
     SurahAdapter surahAdapter;
     AyahAdapter ayahAdapter;
     TextView hNo, hTitle, hMeta, hArab, npTitle, npSub, loading;
-    Key cLatin, cIndo, cMode, cDl;
+    Key cLatin, cIndo, cMode, cDl, cFull;
     /** Jumlah file audio tersimpan per surah (indeks 1..114), diperbarui tiap status pemutar berubah. */
     int[] have = new int[QuranData.SURAH_COUNT + 1];
     PlayKey kPrev, kPlay, kNext;
+    // Layar penuh ayat yang sedang diputar: teks Arab sebesar yang muat di layar.
+    LinearLayout fsRoot;
+    TextView fsMeta, fsArab, fsLatin, fsIndo;
+    PlayKey kPrevFs, kPlayFs, kNextFs;
+    boolean fullScreen;
 
     final Runnable onService = this::refreshPlayer;
 
@@ -88,6 +96,8 @@ public class QuranActivity extends Activity {
         root.setFitsSystemWindows(true);
         root.addView(buildUi(), MATCH, MATCH);
         root.addView(buildOverlay(), MATCH, MATCH);
+        root.addView(buildFullScreen(), MATCH, MATCH);
+        fullScreen = b != null && b.getBoolean("fullScreen", false);
         setContentView(root);
 
         if (QuranData.available(this)) loadText(); else askDownload();
@@ -257,6 +267,7 @@ public class QuranActivity extends Activity {
 
     void onLoaded() {
         overlay.setVisibility(View.GONE);
+        if (fullScreen) showFullScreen();
         syncTranslation();
         surahAdapter.notifyDataSetChanged();
         open(QuranService.surah, QuranService.ayah);
@@ -281,6 +292,7 @@ public class QuranActivity extends Activity {
         super.onResume();
         if (Theme.stale(this, themeBuilt)) return;
         QuranService.listeners.add(onService);
+        if (fullScreen && QuranData.loaded()) showFullScreen();
         followed = -1;
         followedSurah = -1;
         if (QuranData.loaded()) refreshPlayer();
@@ -442,6 +454,12 @@ public class QuranActivity extends Activity {
         np.addView(npSub);
         bar.addView(np, new LinearLayout.LayoutParams(0, WRAP, 1f));
 
+        // Pilihan layar penuh untuk ayat yang sedang diputar (juga memulai putaran bila belum ada).
+        cFull = chip(narrow ? "⛶" : "⛶  " + getString(R.string.quran_fullscreen), this::openFullScreen);
+        LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(WRAP, px(64));
+        fl.rightMargin = px(12);
+        bar.addView(cFull, fl);
+
         kPrev = new PlayKey(PlayKey.PREV, () -> QuranService.send(this, QuranService.ACTION_PREV));
         kPlay = new PlayKey(PlayKey.PLAY, this::togglePlay);
         kNext = new PlayKey(PlayKey.NEXT, () -> QuranService.send(this, QuranService.ACTION_NEXT));
@@ -529,6 +547,9 @@ public class QuranActivity extends Activity {
             npSub.setTextColor(DIM);
         }
         kPlay.setPlaying(QuranService.playing);
+        if (kPlayFs != null) kPlayFs.setPlaying(QuranService.playing);
+        cFull.setOn(audible);
+        if (fullScreen) refreshFullScreen();
         cMode.setLabel(QuranService.modeLabel(this));
         cMode.setOn(QuranService.mode != QuranService.MODE_CONTINUE || QuranService.stopAfter > 0);
         refreshDownload();
@@ -563,6 +584,188 @@ public class QuranActivity extends Activity {
 
     /** Nomor ayat untuk posisi daftar (baris basmalah dihitung sebagai ayat 1). */
     int ayahAt(int pos) { return Math.max(1, pos + 1 - offset()); }
+
+    // ---------------------------------------------------------------- layar penuh
+
+    /** Lapisan layar penuh: kepala surah, ayat Arab besar di tengah, Latin/terjemahan, dan tombol pemutar. */
+    View buildFullScreen() {
+        fsRoot = new LinearLayout(this);
+        fsRoot.setOrientation(LinearLayout.VERTICAL);
+        fsRoot.setPadding(px(40), px(24), px(40), px(20));
+        Theme.fill(fsRoot);
+        fsRoot.setClickable(true);
+        fsRoot.setVisibility(View.GONE);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        fsMeta = text("", fMonoBold, 13, AMBER);
+        fsMeta.setLetterSpacing(0.2f);
+        top.addView(fsMeta, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        Key close = chip("✕  " + getString(R.string.quran_close), this::closeFullScreen);
+        top.addView(close, new LinearLayout.LayoutParams(WRAP, px(52)));
+        fsRoot.addView(top);
+
+        fsArab = new TextView(this);
+        fsArab.setTypeface(fArab);
+        fsArab.setTextColor(TEXT);
+        fsArab.setGravity(Gravity.CENTER);
+        fsArab.setTextDirection(View.TEXT_DIRECTION_RTL);
+        fsArab.setLineSpacing(0, 1.3f);
+        fsArab.setIncludeFontPadding(true);
+        fsRoot.addView(fsArab, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        fsLatin = new TextView(this);
+        fsLatin.setTypeface(fSerif);
+        fsLatin.setTextColor(AMBER & 0xCCFFFFFF);
+        fsLatin.setGravity(Gravity.CENTER);
+        fsLatin.setLineSpacing(0, 1.2f);
+        fsRoot.addView(fsLatin, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        fsIndo = new TextView(this);
+        fsIndo.setTypeface(fSerif);
+        fsIndo.setTextColor(SOFT);
+        fsIndo.setGravity(Gravity.CENTER);
+        fsIndo.setLineSpacing(0, 1.3f);
+        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(MATCH, WRAP);
+        il.topMargin = px(10);
+        fsRoot.addView(fsIndo, il);
+
+        LinearLayout controls = new LinearLayout(this);
+        controls.setOrientation(LinearLayout.HORIZONTAL);
+        controls.setGravity(Gravity.CENTER);
+        kPrevFs = new PlayKey(PlayKey.PREV, () -> QuranService.send(this, QuranService.ACTION_PREV));
+        kPlayFs = new PlayKey(PlayKey.PLAY, this::togglePlayFs);
+        kNextFs = new PlayKey(PlayKey.NEXT, () -> QuranService.send(this, QuranService.ACTION_NEXT));
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(MATCH, px(72));
+        cl.topMargin = px(16);
+        controls.addView(kPrevFs, new LinearLayout.LayoutParams(px(92), px(72)));
+        LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(px(128), px(72));
+        pl.leftMargin = px(10);
+        pl.rightMargin = px(10);
+        controls.addView(kPlayFs, pl);
+        controls.addView(kNextFs, new LinearLayout.LayoutParams(px(92), px(72)));
+        fsRoot.addView(controls, cl);
+        return fsRoot;
+    }
+
+    /** Ketuk LAYAR PENUH: bila belum ada bacaan aktif, mulai putar surah yang tampil, lalu tampilkan ayatnya. */
+    void openFullScreen() {
+        if (!QuranData.loaded()) return;
+        if (!QuranService.active) QuranService.play(this, surah, 1);
+        showFullScreen();
+    }
+
+    /** Tombol putar di layar penuh selalu mengendalikan bacaan yang tampil di sana. */
+    void togglePlayFs() {
+        if (QuranService.active) QuranService.send(this, QuranService.ACTION_TOGGLE);
+        else QuranService.play(this, QuranService.surah, QuranService.ayah);
+    }
+
+    void showFullScreen() {
+        if (!QuranData.loaded()) return;
+        fullScreen = true;
+        fsRoot.setVisibility(View.VISIBLE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_FLAG_LAYOUT_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+        refreshFullScreen();
+    }
+
+    void closeFullScreen() {
+        fullScreen = false;
+        fsRoot.setVisibility(View.GONE);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        Theme.apply(this);
+    }
+
+    @Override public void onBackPressed() {
+        if (fullScreen) closeFullScreen();
+        else super.onBackPressed();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("fullScreen", fullScreen);
+    }
+
+    /**
+     * Isi layar penuh mengikuti ayat yang sedang diputar (termasuk basmalah), dan ukuran huruf
+     * dihitung dari ukuran layar: Arab sebesar yang muat, Latin/terjemahan menyesuaikan sisanya,
+     * jadi ayat pendek tampil sangat besar dan ayat panjang tetap terbaca utuh tanpa scroll.
+     */
+    void refreshFullScreen() {
+        if (!QuranData.loaded() || fsRoot == null) return;
+        int s = QuranService.surah, a = QuranService.ayah;
+        QuranData.Surah q = QuranData.get(s);
+        String ar, la, id;
+        if (QuranService.bismillah) {
+            ar = QuranData.BISMILLAH;
+            la = "Bismillāhir-raḥmānir-raḥīm(i).";
+            id = !en ? QuranData.BISMILLAH_ID : QuranData.en != null ? QuranData.BISMILLAH_EN : null;
+            fsMeta.setText((q.latin + "  ·  BASMALAH").toUpperCase(Lang.locale()));
+        } else {
+            int g = QuranData.index(s, a);
+            ar = QuranData.arab[g];
+            la = QuranData.latin[g];
+            id = translation(g);
+            fsMeta.setText(String.format(Locale.US, "%s  ·  %d : %d", q.latin.toUpperCase(Lang.locale()), s, a));
+        }
+        fsArab.setText(ar);
+        fsLatin.setText(la);
+        fsLatin.setVisibility(showLatin && la != null ? View.VISIBLE : View.GONE);
+        fsIndo.setText(id);
+        fsIndo.setVisibility(showIndo && id != null ? View.VISIBLE : View.GONE);
+        if (kPlayFs != null) kPlayFs.setPlaying(QuranService.playing);
+        fitFullScreen(ar, la, id);
+    }
+
+    /** Hitung ukuran huruf layar penuh dari lebar/tinggi layar saat ini (dp), bukan angka mati. */
+    void fitFullScreen(String ar, String la, String id) {
+        float availW = Math.max(200, wDp - 80);                 // padding kiri-kanan 40+40
+        float availH = Math.max(160, hDp - 24 - 52 - 20 - 72 - 16); // kepala, tombol, padding
+        boolean hasLatin = showLatin && la != null, hasIndo = showIndo && id != null;
+        float subH = hasLatin || hasIndo ? availH * 0.30f : 0;
+        float arabH = availH - subH;
+
+        float arabSp = fitSp(ar, fArab, availW, arabH, 15, Math.min(150, Math.min(wDp, hDp) * 0.24f), 1.3f);
+        fsArab.setTextSize(TypedValue.COMPLEX_UNIT_SP, arabSp);
+
+        if (hasLatin && hasIndo) {
+            fsLatin.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                    fitSp(la, fSerif, availW, subH * 0.42f, 13, Math.min(30, arabSp * 0.34f), 1.2f));
+            fsIndo.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                    fitSp(id, fSerif, availW, subH * 0.58f - 10, 14, Math.min(34, arabSp * 0.38f), 1.3f));
+        } else if (hasLatin) {
+            fsLatin.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                    fitSp(la, fSerif, availW, subH, 13, Math.min(32, arabSp * 0.36f), 1.2f));
+        } else if (hasIndo) {
+            fsIndo.setTextSize(TypedValue.COMPLEX_UNIT_SP,
+                    fitSp(id, fSerif, availW, subH, 14, Math.min(36, arabSp * 0.40f), 1.3f));
+        }
+    }
+
+    /** Ukuran huruf (sp) terbesar antara min dan max yang teksnya muat dalam kotak w×h dp. */
+    float fitSp(String text, Typeface tf, float wDpBox, float hDpBox, float min, float max, float spacing) {
+        if (text == null || text.isEmpty() || max <= min) return min;
+        int widthPx = Math.max(1, px(wDpBox));
+        TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        paint.setTypeface(tf);
+        float lo = min, hi = max;
+        for (int i = 0; i < 18; i++) {
+            float mid = (lo + hi) / 2f;
+            paint.setTextSize(mid * sp);
+            StaticLayout layout = new StaticLayout(text, paint, widthPx,
+                    Layout.Alignment.ALIGN_CENTER, spacing, 0, true);
+            if (layout.getHeight() <= hDpBox * dp) lo = mid;
+            else hi = mid;
+        }
+        return lo;
+    }
 
     // ---------------------------------------------------------------- mode pemutaran
 
