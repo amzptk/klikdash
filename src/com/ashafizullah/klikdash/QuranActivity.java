@@ -69,7 +69,8 @@ public class QuranActivity extends Activity {
     PlayKey kPrev, kPlay, kNext;
     // Layar penuh ayat yang sedang diputar: teks Arab sebesar yang muat di layar.
     LinearLayout fsRoot, fsTop, fsControls;
-    TextView fsMeta, fsArab, fsLatin, fsIndo;
+    TextView fsMeta, fsLatin, fsIndo;
+    SweepTextView fsArab;
     PlayKey kPrevFs, kPlayFs, kNextFs;
     boolean fullScreen;
     boolean fsControlsShown = true;
@@ -77,6 +78,7 @@ public class QuranActivity extends Activity {
     String fsArabText = "";
     int[] fsWordStart, fsWordEnd;
     float[] fsWordCum;
+    float[] fsCharCum;
     int fsWordIndex = -1;
     int fsLastPos = -1;
     final Runnable fsTick = new Runnable() {
@@ -631,7 +633,7 @@ public class QuranActivity extends Activity {
         top.addView(close, new LinearLayout.LayoutParams(WRAP, px(52)));
         fsRoot.addView(top);
 
-        fsArab = new TextView(this);
+        fsArab = new SweepTextView(this);
         fsArab.setTypeface(fArab);
         fsArab.setTextColor(TEXT);
         fsArab.setGravity(Gravity.CENTER);
@@ -822,54 +824,72 @@ public class QuranActivity extends Activity {
             acc += weights.get(k);
             fsWordCum[k] = total > 0 ? acc / total : 1f;
         }
-    }
-
-    /** Campur dua warna ARGB secara halus (t 0..1). */
-    static int lerpColor(int from, int to, float t) {
-        t = Math.max(0f, Math.min(1f, t));
-        int a = (int) (((from >> 24) & 0xFF) + (((to >> 24) & 0xFF) - ((from >> 24) & 0xFF)) * t);
-        int r = (int) (((from >> 16) & 0xFF) + (((to >> 16) & 0xFF) - ((from >> 16) & 0xFF)) * t);
-        int g = (int) (((from >> 8) & 0xFF) + (((to >> 8) & 0xFF) - ((from >> 8) & 0xFF)) * t);
-        int b = (int) ((from & 0xFF) + ((to & 0xFF) - (from & 0xFF)) * t);
-        return (a << 24) | (r << 16) | (g << 8) | b;
+        // Bobot kumulatif per karakter, untuk memetakan posisi sapuan warna ke baris teks.
+        fsCharCum = new float[n + 1];
+        float cacc = 0;
+        for (int k = 0; k < bounds.size(); k++) {
+            int st = bounds.get(k)[0], en = bounds.get(k)[1];
+            float per = weights.get(k) / Math.max(1, en - st);
+            for (int j = st; j < en; j++) { cacc += per; fsCharCum[j + 1] = total > 0 ? cacc / total : 1f; }
+            if (en < n) fsCharCum[en + 1] = fsCharCum[en];
+        }
+        fsCharCum[n] = 1f;
+        for (int j = 1; j <= n; j++) if (fsCharCum[j] == 0) fsCharCum[j] = fsCharCum[j - 1];
     }
 
     /**
-     * Warnai kata mengikuti murotal secara mulus seperti lirik: kata yang sedang dibaca bergradasi
-     * krem ke kuning selama kata itu dibaca, lalu memudar ke redup saat kata berikutnya mulai.
-     * File audio per ayat tidak membawa cap waktu per kata, jadi posisi kata diperkirakan dari
-     * proporsi bobot kata terhadap durasi file — dekat dengan bacaan, bukan cap waktu persis.
+     * Sapuan warna kanan ke kiri mengikuti murotal: bagian ayat yang sudah dibaca (dari kanan)
+     * berwarna kuning, sisanya krem, batasnya bergerak mulus. Posisi diperkirakan dari bobot kata
+     * terhadap durasi file audio per ayat — dekat dengan bacaan, bukan cap waktu persis.
      */
     void highlightWord() {
-        if (fsArab == null || fsWordCum == null || fsWordCum.length == 0) return;
+        if (fsArab == null) return;
         int dur = QuranService.durationMs(), pos = QuranService.positionMs();
         if (!QuranService.active || dur <= 0) {
-            if (fsWordIndex != -1) { fsWordIndex = -1; fsLastPos = -1; fsArab.setText(fsArabText); }
+            if (fsArab.sweepFrac != 0f) { fsArab.sweepFrac = 0f; fsArab.invalidate(); }
+            fsLastPos = -1;
             return;
         }
-        if (pos == fsLastPos) return;   // dijeda: tidak perlu menggambar ulang
+        if (pos == fsLastPos) return;
         fsLastPos = pos;
-        float frac = Math.max(0f, Math.min(1f, (pos - 150f) / Math.max(1f, dur - 450f)));
-        SpannableString span = new SpannableString(fsArabText);
-        float prev = 0f;
-        for (int k = 0; k < fsWordCum.length; k++) {
-            float start = prev, end = fsWordCum[k];
-            prev = end;
-            int color;
-            if (frac < start) {
-                color = TEXT;
-            } else if (frac <= end) {
-                float t = end > start ? (frac - start) / (end - start) : 1f;
-                color = lerpColor(TEXT, AMBER, (float) Math.pow(t, 0.65)); // cepat menyala, lalu penuh
-                fsWordIndex = k;
-            } else {
-                float fade = Math.min(0.012f, (end - start) * 0.8f); // memudar sesaat sesudah lewat
-                color = lerpColor(AMBER, DIM, fade > 0 ? (frac - end) / fade : 1f);
+        fsArab.sweepFrac = Math.max(0f, Math.min(1f, (pos - 150f) / Math.max(1f, dur - 450f)));
+        fsArab.invalidate();
+    }
+
+    /** TextView ayat layar penuh dengan sapuan warna kanan-ke-kiri di atas teks dasar. */
+    class SweepTextView extends TextView {
+        float sweepFrac;
+
+        SweepTextView(Context c) { super(c); }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            Layout layout = getLayout();
+            if (layout == null || sweepFrac <= 0f || fsCharCum == null) return;
+            int textLen = getText().length();
+            float offsetY = getPaddingTop()
+                    + Math.max(0, (getHeight() - getPaddingTop() - getPaddingBottom() - layout.getHeight()) / 2f);
+            int oldColor = getPaint().getColor();
+            getPaint().setColor(AMBER);
+            for (int line = 0; line < layout.getLineCount(); line++) {
+                int ls = Math.min(layout.getLineStart(line), textLen);
+                int le = Math.min(layout.getLineEnd(line), textLen);
+                float startFrac = fsCharCum[ls], endFrac = fsCharCum[le];
+                if (sweepFrac <= startFrac) break;
+                float fill = endFrac > startFrac
+                        ? Math.min(1f, (sweepFrac - startFrac) / (endFrac - startFrac)) : 1f;
+                float left = getPaddingLeft() + layout.getLineLeft(line);
+                float right = getPaddingLeft() + layout.getLineRight(line);
+                float clipLeft = right - fill * (right - left);   // terisi dari kanan ke kiri
+                int save = canvas.save();
+                canvas.clipRect(clipLeft, offsetY + layout.getLineTop(line),
+                        right, offsetY + layout.getLineBottom(line));
+                canvas.translate(getPaddingLeft(), offsetY);
+                layout.draw(canvas);
+                canvas.restoreToCount(save);
             }
-            span.setSpan(new ForegroundColorSpan(color), fsWordStart[k], fsWordEnd[k],
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            getPaint().setColor(oldColor);
         }
-        fsArab.setText(span);
     }
 
     /** Hitung ukuran huruf layar penuh dari lebar/tinggi layar saat ini (dp), bukan angka mati. */
