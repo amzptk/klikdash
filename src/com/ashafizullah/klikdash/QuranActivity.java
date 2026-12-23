@@ -12,6 +12,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Layout;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -70,6 +73,18 @@ public class QuranActivity extends Activity {
     PlayKey kPrevFs, kPlayFs, kNextFs;
     boolean fullScreen;
     boolean fsControlsShown = true;
+    /** Sorotan kata ala lirik: batas & bobot tiap kata ayat yang tampil, mengikuti posisi murotal. */
+    String fsArabText = "";
+    int[] fsWordStart, fsWordEnd;
+    float[] fsWordCum;
+    int fsWordIndex = -1;
+    final Runnable fsTick = new Runnable() {
+        @Override public void run() {
+            if (!fullScreen) return;
+            highlightWord();
+            fsHandler.postDelayed(this, 120);
+        }
+    };
     /** Tombol navigasi layar penuh hilang sendiri bila layar tidak disentuh beberapa detik. */
     final Handler fsHandler = new Handler(Looper.getMainLooper());
     final Runnable fsHide = this::hideFsControls;
@@ -707,6 +722,8 @@ public class QuranActivity extends Activity {
         fullScreen = true;
         fsRoot.setVisibility(View.VISIBLE);
         pokeFsControls();
+        fsHandler.removeCallbacks(fsTick);
+        fsHandler.post(fsTick);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -718,6 +735,7 @@ public class QuranActivity extends Activity {
     void closeFullScreen() {
         fullScreen = false;
         fsHandler.removeCallbacks(fsHide);
+        fsHandler.removeCallbacks(fsTick);
         fsRoot.setVisibility(View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -757,13 +775,80 @@ public class QuranActivity extends Activity {
             id = translation(g);
             fsMeta.setText(String.format(Locale.US, "%s  ·  %d : %d", q.latin.toUpperCase(Lang.locale()), s, a));
         }
+        fsArabText = ar;
+        buildWordWeights(ar);
+        fsWordIndex = -1;
         fsArab.setText(ar);
+        highlightWord();
         fsLatin.setText(la);
         fsLatin.setVisibility(showLatin && la != null ? View.VISIBLE : View.GONE);
         fsIndo.setText(id);
         fsIndo.setVisibility(showIndo && id != null ? View.VISIBLE : View.GONE);
         if (kPlayFs != null) kPlayFs.setPlaying(QuranService.playing);
         fitFullScreen(ar, la, id);
+    }
+
+    /** Pecah ayat jadi kata-kata dan beri bobot lama baca: huruf dasar, syaddah/maddah, dan tanda waqaf. */
+    void buildWordWeights(String ar) {
+        java.util.List<int[]> bounds = new java.util.ArrayList<>();
+        java.util.List<Float> weights = new java.util.ArrayList<>();
+        int i = 0, n = ar.length();
+        while (i < n) {
+            while (i < n && ar.charAt(i) == ' ') i++;
+            if (i >= n) break;
+            int start = i;
+            float w = 0;
+            while (i < n && ar.charAt(i) != ' ') {
+                char c = ar.charAt(i);
+                if (c >= '\u06D6' && c <= '\u06DC') w += 2.5f;          // tanda waqaf: ada jeda
+                else if (c == '\u0651') w += 0.6f;                        // syaddah
+                else if (c == '\u0653' || c == '\u0670') w += 1.0f;      // maddah / alif kecil
+                else if (Character.getType(c) != Character.NON_SPACING_MARK && c != '\u0640') w += 1.0f;
+                i++;
+            }
+            bounds.add(new int[]{start, i});
+            weights.add(Math.max(1f, w));
+        }
+        fsWordStart = new int[bounds.size()];
+        fsWordEnd = new int[bounds.size()];
+        fsWordCum = new float[bounds.size()];
+        float total = 0;
+        for (int k = 0; k < bounds.size(); k++) total += weights.get(k);
+        float acc = 0;
+        for (int k = 0; k < bounds.size(); k++) {
+            fsWordStart[k] = bounds.get(k)[0];
+            fsWordEnd[k] = bounds.get(k)[1];
+            acc += weights.get(k);
+            fsWordCum[k] = total > 0 ? acc / total : 1f;
+        }
+    }
+
+    /**
+     * Warnai kata yang sedang dibaca murotal (kuning), yang sudah lewat (redup), sisanya krem.
+     * File audio per ayat tidak membawa cap waktu per kata, jadi posisi kata diperkirakan dari
+     * proporsi bobot kata terhadap durasi file — dekat dengan bacaan, bukan cap waktu persis.
+     */
+    void highlightWord() {
+        if (fsArab == null || fsWordCum == null || fsWordCum.length == 0) return;
+        int idx = -1;
+        int dur = QuranService.durationMs(), pos = QuranService.positionMs();
+        if (QuranService.active && dur > 0) {
+            float frac = Math.max(0f, Math.min(1f, (pos - 150f) / Math.max(1f, dur - 450f)));
+            idx = fsWordCum.length - 1;
+            for (int k = 0; k < fsWordCum.length; k++) {
+                if (frac <= fsWordCum[k]) { idx = k; break; }
+            }
+        }
+        if (idx == fsWordIndex) return;
+        fsWordIndex = idx;
+        if (idx < 0) { fsArab.setText(fsArabText); return; }
+        SpannableString span = new SpannableString(fsArabText);
+        for (int k = 0; k < fsWordCum.length; k++) {
+            int color = k < idx ? DIM : k == idx ? AMBER : TEXT;
+            span.setSpan(new ForegroundColorSpan(color), fsWordStart[k], fsWordEnd[k],
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        fsArab.setText(span);
     }
 
     /** Hitung ukuran huruf layar penuh dari lebar/tinggi layar saat ini (dp), bukan angka mati. */

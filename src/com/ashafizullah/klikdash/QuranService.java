@@ -63,6 +63,18 @@ public class QuranService extends Service
     static boolean buffering;
     static int dlSurah, dlDone, dlTotal;
     static final List<Runnable> listeners = new ArrayList<>();
+    static QuranService instance;
+
+    /** Posisi & durasi file ayat yang sedang diputar (ms), untuk sorotan kata ala lirik di layar penuh. */
+    static int positionMs() {
+        try { return instance != null && instance.player != null ? instance.player.getCurrentPosition() : 0; }
+        catch (Exception e) { return 0; }
+    }
+
+    static int durationMs() {
+        try { return instance != null && instance.player != null ? instance.player.getDuration() : 0; }
+        catch (Exception e) { return 0; }
+    }
 
     static File audioDir(Context c) { return new File(c.getExternalFilesDir(null), "quran/audio"); }
 
@@ -185,6 +197,7 @@ public class QuranService extends Service
 
     @Override public void onCreate() {
         super.onCreate();
+        instance = this;
         res(this);
         loadState(this);
         am = (AudioManager) getSystemService(AUDIO_SERVICE);
@@ -244,6 +257,7 @@ public class QuranService extends Service
 
     @Override public void onDestroy() {
         destroyed = true;
+        if (instance == this) instance = null;
         downloader.shutdownNow();
         dlSurah = 0; // chip unduhan di layar Al-Qur'an tidak macet di "NN%"
         waitingFor = null; // service mati: unduhan ayat yang selesai belakangan tidak memutar apa pun
