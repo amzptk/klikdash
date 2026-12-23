@@ -86,7 +86,16 @@ public class DzikirActivity extends Activity {
     Key cPagi, cPetang, cMode, kPlay, cFull, kPlayFs;
     // Layar penuh bacaan dzikir: teks Arab sebesar yang muat, tombol hilang sendiri tanpa sentuhan.
     LinearLayout fsRoot, fsTop, fsControls;
-    TextView fsMeta, fsArab, fsLatin, fsMeaning;
+    SweepTextView fsArab;
+    float[] fsCharCum;
+    int fsLastPos = -1;
+    final Runnable fsTick = new Runnable() {
+        @Override public void run() {
+            if (!fullScreen) return;
+            highlightSweep();
+            fsHandler.postDelayed(this, 50);
+        }
+    };
     boolean fullScreen, fsControlsShown = true;
     final Handler fsHandler = new Handler(Looper.getMainLooper());
     final Runnable fsHide = this::hideFsControls;
@@ -613,27 +622,19 @@ public class DzikirActivity extends Activity {
         LinearLayout top = fsTop = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        fsMeta = text("", fMonoBold, 13, AMBER);
-        fsMeta.setLetterSpacing(0.2f);
-        top.addView(fsMeta, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        View spacer = new View(this);
+        top.addView(spacer, new LinearLayout.LayoutParams(0, WRAP, 1f));
         top.addView(chip("✕  " + getString(R.string.quran_close), this::closeFullScreen),
                 new LinearLayout.LayoutParams(WRAP, px(52)));
         fsRoot.addView(top);
 
-        fsArab = new TextView(this);
+        fsArab = new SweepTextView(this);
         fsArab.setTypeface(fArab);
         fsArab.setTextColor(TEXT);
         fsArab.setGravity(Gravity.CENTER);
         fsArab.setTextDirection(View.TEXT_DIRECTION_RTL);
         fsArab.setLineSpacing(0, 1.25f);
         fsRoot.addView(fsArab, new LinearLayout.LayoutParams(MATCH, 0, 1f));
-
-        fsLatin = serif(15, AMBER & 0xCCFFFFFF);
-        fsLatin.setGravity(Gravity.CENTER);
-        fsRoot.addView(fsLatin, margin(6));
-        fsMeaning = serif(17, SOFT);
-        fsMeaning.setGravity(Gravity.CENTER);
-        fsRoot.addView(fsMeaning, margin(8));
 
         LinearLayout controls = fsControls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
@@ -656,6 +657,8 @@ public class DzikirActivity extends Activity {
         fullScreen = true;
         fsRoot.setVisibility(View.VISIBLE);
         pokeFsControls();
+        fsHandler.removeCallbacks(fsTick);
+        fsHandler.post(fsTick);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -667,6 +670,7 @@ public class DzikirActivity extends Activity {
     void closeFullScreen() {
         fullScreen = false;
         fsHandler.removeCallbacks(fsHide);
+        fsHandler.removeCallbacks(fsTick);
         fsRoot.setVisibility(View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
@@ -708,28 +712,169 @@ public class DzikirActivity extends Activity {
         fsHandler.postDelayed(this::refreshFullScreen, 360);
     }
 
-    /** Isi layar penuh mengikuti bacaan yang diputar/ditampilkan; huruf Arab sebesar yang muat. */
+    /** Isi layar penuh: hanya huruf Arab dan navigasi, mengikuti bacaan yang diputar/ditampilkan. */
     void refreshFullScreen() {
         if (!fullScreen || fsRoot == null || items.isEmpty()) return;
         int i = here() ? Math.min(DzikirService.index, items.size() - 1) : cur;
         Item it = items.get(i);
-        fsMeta.setText(getString(R.string.dzikir_step, i + 1, items.size(),
-                it.title.toUpperCase(Lang.locale()), it.count));
         fsArab.setText(it.arabic);
-        fsLatin.setText(it.latin);
-        fsMeaning.setText(it.meaning);
+        fsCharCum = tajwidCharCum(it.arabic);
+        fsLastPos = -1;
+        highlightSweep();
         if (kPlayFs != null) kPlayFs.setLabel(getString(playingHere() ? R.string.dzikir_pause : R.string.dzikir_play));
         float availW = Math.max(200, wDp - 56);
         float availH = Math.max(160, hDp - 36 - (fsControlsShown ? 130 : 0));
-        float latinSp = fitSp(it.latin, fSerif, availW, availH * 0.14f, 12, Math.min(26, hDp * 0.05f), 1.3f);
-        float meaningSp = fitSp(it.meaning, fSerif, availW, availH * 0.22f, 13, Math.min(30, hDp * 0.058f), 1.3f);
-        fsLatin.setTextSize(TypedValue.COMPLEX_UNIT_SP, latinSp);
-        fsMeaning.setTextSize(TypedValue.COMPLEX_UNIT_SP, meaningSp);
-        float subH = measureHeightDp(it.latin, fSerif, latinSp, availW, 1.3f)
-                + measureHeightDp(it.meaning, fSerif, meaningSp, availW, 1.3f) + 14;
-        fsArab.setTextSize(TypedValue.COMPLEX_UNIT_SP, fitSp(it.arabic, fArab, availW,
-                Math.max(80, availH - subH), 15, Math.min(170, Math.min(wDp, hDp) * 0.30f), 1.25f));
+        fsArab.setTextSize(TypedValue.COMPLEX_UNIT_SP, fitSp(it.arabic, fArab, availW, availH,
+                15, Math.min(190, Math.min(wDp, hDp) * 0.32f), 1.25f));
     }
+
+    /** Sapuan warna kanan ke kiri mengikuti audio dzikir, kecepatannya berbobot kaidah tajwid. */
+    void highlightSweep() {
+        if (fsArab == null) return;
+        if (!here()) {
+            if (fsArab.sweepFrac != 0f) { fsArab.sweepFrac = 0f; fsArab.invalidate(); }
+            return;
+        }
+        int pos = Math.round(DzikirService.positionFrac() * 10000);
+        if (pos == fsLastPos) return;
+        fsLastPos = pos;
+        fsArab.sweepFrac = DzikirService.positionFrac();
+        fsArab.invalidate();
+    }
+
+    /** TextView Arab layar penuh dengan sapuan warna kanan-ke-kiri di atas teks dasar. */
+    class SweepTextView extends TextView {
+        float sweepFrac;
+
+        SweepTextView(Context c) { super(c); }
+
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            Layout layout = getLayout();
+            if (layout == null || sweepFrac <= 0f || fsCharCum == null) return;
+            int textLen = getText().length();
+            float offsetY = getPaddingTop()
+                    + Math.max(0, (getHeight() - getPaddingTop() - getPaddingBottom() - layout.getHeight()) / 2f);
+            int oldColor = getPaint().getColor();
+            getPaint().setColor(AMBER);
+            for (int line = 0; line < layout.getLineCount(); line++) {
+                int ls = Math.min(layout.getLineStart(line), textLen);
+                int le = Math.min(layout.getLineEnd(line), textLen);
+                float startFrac = fsCharCum[ls], endFrac = fsCharCum[le];
+                if (sweepFrac <= startFrac) break;
+                float fill = endFrac > startFrac
+                        ? Math.min(1f, (sweepFrac - startFrac) / (endFrac - startFrac)) : 1f;
+                float left = getPaddingLeft() + layout.getLineLeft(line);
+                float right = getPaddingLeft() + layout.getLineRight(line);
+                float clipLeft = right - fill * (right - left);
+                int save = canvas.save();
+                canvas.clipRect(clipLeft, offsetY + layout.getLineTop(line),
+                        right, offsetY + layout.getLineBottom(line));
+                canvas.translate(getPaddingLeft(), offsetY);
+                layout.draw(canvas);
+                canvas.restoreToCount(save);
+            }
+            getPaint().setColor(oldColor);
+        }
+    }
+
+    /**
+     * Bobot lama baca tiap gugus huruf mengikuti kaidah tajwid baku (satuan: harakat).
+     * Huruf berharakat 1; mad thabi'i menambah 1 (total 2); mad bertanda maddah ±5;
+     * ghunnah (nun/mim bertasydid, ikhfa, iqlab, idgham bighunnah) ±2; tasydid menambah 1;
+     * qalqalah sukun sedikit lebih lama; tanda waqaf dan akhir ayat ada jeda napas.
+     * Hamzah washal di tengah bacaan gugur. Total bobot dipetakan ke durasi file murotal,
+     * jadi sapuan warna melambat di mad/ghunnah/waqaf dan cepat di huruf pendek.
+     */
+    float[] tajwidCharCum(String ar) {
+        // Gugus = satu huruf dasar + harakat/tanda yang menempel padanya.
+        java.util.List<int[]> cl = new java.util.ArrayList<>();   // mulai, akhir, indeks kata
+        java.util.List<String> marks = new java.util.ArrayList<>();
+        java.util.List<int[]> bounds = new java.util.ArrayList<>();
+        int n = ar.length(), word = -1, wordStart = -1;
+        for (int i = 0; i < n; i++) {
+            char c = ar.charAt(i);
+            if (c == ' ') {
+                if (wordStart >= 0) { bounds.add(new int[]{wordStart, i}); wordStart = -1; }
+                continue;
+            }
+            boolean mark = Character.getType(c) == Character.NON_SPACING_MARK || c == 'ـ';
+            if (!mark) {
+                if (wordStart < 0) { wordStart = i; word++; }
+                cl.add(new int[]{i, i + 1, word});
+                marks.add("");
+            } else if (!cl.isEmpty()) {
+                int[] last = cl.get(cl.size() - 1);
+                last[1] = i + 1;
+                marks.set(marks.size() - 1, marks.get(marks.size() - 1) + c);
+            }
+        }
+        if (wordStart >= 0) bounds.add(new int[]{wordStart, n});
+
+        float[] cw = new float[cl.size()];
+        for (int k = 0; k < cl.size(); k++) {
+            char base = ar.charAt(cl.get(k)[0]);
+            String m = marks.get(k);
+            boolean fathah = m.indexOf('َ') >= 0, dammah = m.indexOf('ُ') >= 0, kasrah = m.indexOf('ِ') >= 0;
+            boolean tanwin = m.indexOf('ً') >= 0 || m.indexOf('ٌ') >= 0 || m.indexOf('ٍ') >= 0;
+            boolean sukun = m.indexOf('ْ') >= 0, shadda = m.indexOf('ّ') >= 0;
+            boolean maddah = m.indexOf('ٓ') >= 0, supAlef = m.indexOf('ٰ') >= 0;
+            boolean waqaf = false;
+            for (int j = 0; j < m.length(); j++) if (m.charAt(j) >= 'ۖ' && m.charAt(j) <= 'ۜ') waqaf = true;
+            char nextBase = k + 1 < cl.size() ? ar.charAt(cl.get(k + 1)[0]) : 0;
+            String prevMarks = k > 0 ? marks.get(k - 1) : "";
+            float w;
+            if (base == 'ٱ') {
+                w = k == 0 ? 1f : 0.15f;                       // hamzah washal gugur di tengah
+            } else if (base == 'آ') {
+                w = maddah ? 5f : 2.5f;                        // mad badal / lazim
+            } else if ((base == 'ا' || base == 'ى' || base == 'و' || base == 'ي')
+                    && !fathah && !dammah && !kasrah && !tanwin && !shadda
+                    && ((base == 'ا' || base == 'ى') && prevMarks.indexOf('َ') >= 0
+                        || base == 'و' && prevMarks.indexOf('ُ') >= 0
+                        || base == 'ي' && prevMarks.indexOf('ِ') >= 0)) {
+                w = maddah ? 4f : 1f;                          // mad thabi'i: total 2 harakat
+            } else if (fathah || dammah || kasrah || tanwin) {
+                w = 1f;
+            } else if (sukun) {
+                w = 0.8f;
+            } else {
+                w = 0.3f;                                       // huruf gugur/asimilasi (mis. lam syamsiyah)
+            }
+            if (shadda) w += 0.9f;                              // tasydid
+            if (shadda && (base == 'ن' || base == 'م')) w += 1.1f; // ghunnah 2 harakat
+            if (supAlef) w += 1f;                               // mad dengan alif kecil
+            if (maddah && base != 'آ' && w < 4f) w += 3f;       // mad wajib/jaiz/lazim
+            if (sukun && "قطبجد".indexOf(base) >= 0) w += 0.35f; // qalqalah
+            // Nun sukun / tanwin bertemu huruf berikutnya.
+            if ((base == 'ن' && sukun) || tanwin) {
+                if ("ينمو".indexOf(nextBase) >= 0) w += 1.2f;   // idgham bighunnah
+                else if (nextBase == 'ب') w += 1.2f;            // iqlab
+                else if ("تثجدذزسشصضطظفقك".indexOf(nextBase) >= 0) w += 1.2f; // ikhfa
+                else if (nextBase == 'ل' || nextBase == 'ر') w += 0.3f;       // idgham bilaghunnah
+                // huruf halq (ء ه ع ح غ خ): izhar, tanpa tambahan
+            }
+            if (base == 'م' && sukun && (nextBase == 'ب' || nextBase == 'م')) w += 1.2f; // ikhfa/idgham syafawi
+            if (waqaf) w += 2.8f;                               // jeda waqaf
+            cw[k] = Math.max(0.1f, w);
+        }
+        if (cw.length > 0) cw[cw.length - 1] += 1.8f;          // waqaf akhir ayat
+
+        float total = 0;
+        for (float v : cw) total += v;
+        // Bobot kumulatif per karakter, untuk memetakan posisi sapuan warna ke baris teks.
+        float[] fsCharCum = new float[n + 1];
+        float cacc = 0;
+        for (int k = 0; k < cl.size(); k++) {
+            int st = cl.get(k)[0], en = cl.get(k)[1];
+            float per = cw[k] / Math.max(1, en - st);
+            for (int j = st; j < en; j++) { cacc += per; fsCharCum[j + 1] = total > 0 ? cacc / total : 1f; }
+        }
+        fsCharCum[n] = 1f;
+        for (int j = 1; j <= n; j++) if (fsCharCum[j] == 0) fsCharCum[j] = fsCharCum[j - 1];
+        return fsCharCum;
+    }
+
 
     float fitSp(String text, Typeface tf, float wDpBox, float hDpBox, float min, float max, float spacing) {
         if (text == null || text.isEmpty() || max <= min) return min;

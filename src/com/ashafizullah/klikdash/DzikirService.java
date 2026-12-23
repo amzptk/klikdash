@@ -43,6 +43,18 @@ public class DzikirService extends Service
     /** SATU BACAAN: berhenti setelah bacaan yang dipilih selesai diputar. */
     static boolean single;
     static final List<Runnable> listeners = new ArrayList<>();
+    static DzikirService instance;
+
+    /** Kemajuan satu putaran bacaan (0..1) melintasi potongan audionya, untuk sapuan warna layar penuh. */
+    static float positionFrac() {
+        try {
+            if (instance == null || instance.player == null || instance.items.isEmpty()) return 0f;
+            int clips = Math.max(1, instance.items.get(index).audio.length);
+            int dur = instance.player.getDuration(), pos = instance.player.getCurrentPosition();
+            float inClip = dur > 0 ? Math.max(0f, Math.min(1f, (pos - 120f) / Math.max(1f, dur - 350f))) : 0f;
+            return Math.max(0f, Math.min(1f, (instance.clip + inClip) / clips));
+        } catch (Exception e) { return 0f; }
+    }
 
     static void notifyListeners() {
         for (Runnable r : new ArrayList<>(listeners)) r.run();
@@ -82,6 +94,7 @@ public class DzikirService extends Service
 
     @Override public void onCreate() {
         super.onCreate();
+        instance = this;
         loadMode(this);
         nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         focus = new Compat.Focus(this, AudioManager.AUDIOFOCUS_GAIN, attrs, this);
@@ -125,6 +138,7 @@ public class DzikirService extends Service
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public void onDestroy() {
+        if (instance == this) instance = null;
         release();
         focus.abandon();
         session.release();
