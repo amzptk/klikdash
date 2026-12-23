@@ -792,46 +792,109 @@ public class QuranActivity extends Activity {
     }
 
     /** Pecah ayat jadi kata-kata dan beri bobot lama baca: huruf dasar, syaddah/maddah, dan tanda waqaf. */
+    /**
+     * Bobot lama baca tiap gugus huruf mengikuti kaidah tajwid baku (satuan: harakat).
+     * Huruf berharakat 1; mad thabi'i menambah 1 (total 2); mad bertanda maddah ±5;
+     * ghunnah (nun/mim bertasydid, ikhfa, iqlab, idgham bighunnah) ±2; tasydid menambah 1;
+     * qalqalah sukun sedikit lebih lama; tanda waqaf dan akhir ayat ada jeda napas.
+     * Hamzah washal di tengah bacaan gugur. Total bobot dipetakan ke durasi file murotal,
+     * jadi sapuan warna melambat di mad/ghunnah/waqaf dan cepat di huruf pendek.
+     */
     void buildWordWeights(String ar) {
+        // Gugus = satu huruf dasar + harakat/tanda yang menempel padanya.
+        java.util.List<int[]> cl = new java.util.ArrayList<>();   // mulai, akhir, indeks kata
+        java.util.List<String> marks = new java.util.ArrayList<>();
         java.util.List<int[]> bounds = new java.util.ArrayList<>();
-        java.util.List<Float> weights = new java.util.ArrayList<>();
-        int i = 0, n = ar.length();
-        while (i < n) {
-            while (i < n && ar.charAt(i) == ' ') i++;
-            if (i >= n) break;
-            int start = i;
-            float w = 0;
-            while (i < n && ar.charAt(i) != ' ') {
-                char c = ar.charAt(i);
-                if (c >= '\u06D6' && c <= '\u06DC') w += 2.5f;          // tanda waqaf: ada jeda
-                else if (c == '\u0651') w += 0.6f;                        // syaddah
-                else if (c == '\u0653' || c == '\u0670') w += 1.0f;      // maddah / alif kecil
-                else if (Character.getType(c) != Character.NON_SPACING_MARK && c != '\u0640') w += 1.0f;
-                i++;
+        int n = ar.length(), word = -1, wordStart = -1;
+        for (int i = 0; i < n; i++) {
+            char c = ar.charAt(i);
+            if (c == ' ') {
+                if (wordStart >= 0) { bounds.add(new int[]{wordStart, i}); wordStart = -1; }
+                continue;
             }
-            bounds.add(new int[]{start, i});
-            weights.add(Math.max(1f, w));
+            boolean mark = Character.getType(c) == Character.NON_SPACING_MARK || c == 'ـ';
+            if (!mark) {
+                if (wordStart < 0) { wordStart = i; word++; }
+                cl.add(new int[]{i, i + 1, word});
+                marks.add("");
+            } else if (!cl.isEmpty()) {
+                int[] last = cl.get(cl.size() - 1);
+                last[1] = i + 1;
+                marks.set(marks.size() - 1, marks.get(marks.size() - 1) + c);
+            }
         }
+        if (wordStart >= 0) bounds.add(new int[]{wordStart, n});
+
+        float[] cw = new float[cl.size()];
+        for (int k = 0; k < cl.size(); k++) {
+            char base = ar.charAt(cl.get(k)[0]);
+            String m = marks.get(k);
+            boolean fathah = m.indexOf('َ') >= 0, dammah = m.indexOf('ُ') >= 0, kasrah = m.indexOf('ِ') >= 0;
+            boolean tanwin = m.indexOf('ً') >= 0 || m.indexOf('ٌ') >= 0 || m.indexOf('ٍ') >= 0;
+            boolean sukun = m.indexOf('ْ') >= 0, shadda = m.indexOf('ّ') >= 0;
+            boolean maddah = m.indexOf('ٓ') >= 0, supAlef = m.indexOf('ٰ') >= 0;
+            boolean waqaf = false;
+            for (int j = 0; j < m.length(); j++) if (m.charAt(j) >= 'ۖ' && m.charAt(j) <= 'ۜ') waqaf = true;
+            char nextBase = k + 1 < cl.size() ? ar.charAt(cl.get(k + 1)[0]) : 0;
+            String prevMarks = k > 0 ? marks.get(k - 1) : "";
+            float w;
+            if (base == 'ٱ') {
+                w = k == 0 ? 1f : 0.15f;                       // hamzah washal gugur di tengah
+            } else if (base == 'آ') {
+                w = maddah ? 5f : 2.5f;                        // mad badal / lazim
+            } else if ((base == 'ا' || base == 'ى' || base == 'و' || base == 'ي')
+                    && !fathah && !dammah && !kasrah && !tanwin && !shadda
+                    && ((base == 'ا' || base == 'ى') && prevMarks.indexOf('َ') >= 0
+                        || base == 'و' && prevMarks.indexOf('ُ') >= 0
+                        || base == 'ي' && prevMarks.indexOf('ِ') >= 0)) {
+                w = maddah ? 4f : 1f;                          // mad thabi'i: total 2 harakat
+            } else if (fathah || dammah || kasrah || tanwin) {
+                w = 1f;
+            } else if (sukun) {
+                w = 0.8f;
+            } else {
+                w = 0.3f;                                       // huruf gugur/asimilasi (mis. lam syamsiyah)
+            }
+            if (shadda) w += 0.9f;                              // tasydid
+            if (shadda && (base == 'ن' || base == 'م')) w += 1.1f; // ghunnah 2 harakat
+            if (supAlef) w += 1f;                               // mad dengan alif kecil
+            if (maddah && base != 'آ' && w < 4f) w += 3f;       // mad wajib/jaiz/lazim
+            if (sukun && "قطبجد".indexOf(base) >= 0) w += 0.35f; // qalqalah
+            // Nun sukun / tanwin bertemu huruf berikutnya.
+            if ((base == 'ن' && sukun) || tanwin) {
+                if ("ينمو".indexOf(nextBase) >= 0) w += 1.2f;   // idgham bighunnah
+                else if (nextBase == 'ب') w += 1.2f;            // iqlab
+                else if ("تثجدذزسشصضطظفقك".indexOf(nextBase) >= 0) w += 1.2f; // ikhfa
+                else if (nextBase == 'ل' || nextBase == 'ر') w += 0.3f;       // idgham bilaghunnah
+                // huruf halq (ء ه ع ح غ خ): izhar, tanpa tambahan
+            }
+            if (base == 'م' && sukun && (nextBase == 'ب' || nextBase == 'م')) w += 1.2f; // ikhfa/idgham syafawi
+            if (waqaf) w += 2.8f;                               // jeda waqaf
+            cw[k] = Math.max(0.1f, w);
+        }
+        if (cw.length > 0) cw[cw.length - 1] += 1.8f;          // waqaf akhir ayat
+
+        float total = 0;
+        for (float v : cw) total += v;
         fsWordStart = new int[bounds.size()];
         fsWordEnd = new int[bounds.size()];
         fsWordCum = new float[bounds.size()];
-        float total = 0;
-        for (int k = 0; k < bounds.size(); k++) total += weights.get(k);
+        float[] wordW = new float[bounds.size()];
+        for (int k = 0; k < cl.size(); k++) wordW[cl.get(k)[2]] += cw[k];
         float acc = 0;
         for (int k = 0; k < bounds.size(); k++) {
             fsWordStart[k] = bounds.get(k)[0];
             fsWordEnd[k] = bounds.get(k)[1];
-            acc += weights.get(k);
+            acc += wordW[k];
             fsWordCum[k] = total > 0 ? acc / total : 1f;
         }
         // Bobot kumulatif per karakter, untuk memetakan posisi sapuan warna ke baris teks.
         fsCharCum = new float[n + 1];
         float cacc = 0;
-        for (int k = 0; k < bounds.size(); k++) {
-            int st = bounds.get(k)[0], en = bounds.get(k)[1];
-            float per = weights.get(k) / Math.max(1, en - st);
+        for (int k = 0; k < cl.size(); k++) {
+            int st = cl.get(k)[0], en = cl.get(k)[1];
+            float per = cw[k] / Math.max(1, en - st);
             for (int j = st; j < en; j++) { cacc += per; fsCharCum[j + 1] = total > 0 ? cacc / total : 1f; }
-            if (en < n) fsCharCum[en + 1] = fsCharCum[en];
         }
         fsCharCum[n] = 1f;
         for (int j = 1; j <= n; j++) if (fsCharCum[j] == 0) fsCharCum[j] = fsCharCum[j - 1];
