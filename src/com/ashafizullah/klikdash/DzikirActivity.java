@@ -705,11 +705,18 @@ public class DzikirActivity extends Activity {
     void hideFsControls() {
         if (!fullScreen || fsTop == null || !fsControlsShown) return;
         fsControlsShown = false;
+        // Sembunyi langsung tanpa animasi alpha: animasi + gambar ulang sapuan membuat
+        // sebagian emulator/headunit menampilkan layar hitam penuh.
         for (View v : new View[]{fsTop, fsControls}) {
-            v.animate().alpha(0f).setDuration(350)
-                    .withEndAction(() -> v.setVisibility(View.GONE)).start();
+            v.animate().cancel();
+            v.setAlpha(1f);
+            v.setVisibility(View.GONE);
         }
-        fsHandler.postDelayed(this::refreshFullScreen, 360);
+        fsRoot.setAlpha(1f);
+        fsArab.setAlpha(1f);
+        refreshFullScreen();
+        fsRoot.requestLayout();
+        fsRoot.invalidate();
     }
 
     /** Isi layar penuh: hanya huruf Arab dan navigasi, mengikuti bacaan yang diputar/ditampilkan. */
@@ -728,18 +735,67 @@ public class DzikirActivity extends Activity {
                 15, Math.min(190, Math.min(wDp, hDp) * 0.32f), 1.25f));
     }
 
-    /** Sapuan warna kanan ke kiri mengikuti audio dzikir, kecepatannya berbobot kaidah tajwid. */
+    /**
+     * Sapuan warna kanan ke kiri mengikuti audio dzikir. Bila potongan audionya per ayat
+     * (basmalah, lalu ayat 1, 2, ...), sapuan dipetakan ke potongan teks ayat itu juga,
+     * jadi batas ayat selalu tepat; di dalam ayat kecepatannya berbobot kaidah tajwid.
+     */
     void highlightSweep() {
         if (fsArab == null) return;
         if (!here()) {
             if (fsArab.sweepFrac != 0f) { fsArab.sweepFrac = 0f; fsArab.invalidate(); }
             return;
         }
-        int pos = Math.round(DzikirService.positionFrac() * 10000);
+        float frac = sweepFrac();
+        int pos = Math.round(frac * 10000);
         if (pos == fsLastPos) return;
         fsLastPos = pos;
-        fsArab.sweepFrac = DzikirService.positionFrac();
+        fsArab.sweepFrac = frac;
         fsArab.invalidate();
+    }
+
+    float sweepFrac() {
+        int clip = DzikirService.clipIndex(), clips = DzikirService.clipCount();
+        if (DzikirService.clipName(clip).endsWith("audhubillah")) return 0f; // ta'awwudz: belum masuk teks
+        int intro = DzikirService.clipName(0).endsWith("audhubillah") ? 1 : 0;
+        float[] seg = segmentBounds();
+        if (seg != null && seg.length - 1 == clips - intro && clip >= intro) {
+            int k = clip - intro;
+            return seg[k] + DzikirService.clipFrac() * (seg[k + 1] - seg[k]);
+        }
+        return DzikirService.positionFrac();
+    }
+
+    String segText;
+    float[] segBounds;
+
+    /**
+     * Batas fraksi teks per potongan bacaan: basmalah (bila teks diawali basmalah),
+     * lalu tiap ayat yang diakhiri penanda nomor ayat "(١)" dan seterusnya.
+     * Null bila teks tidak berbentuk surat berayat.
+     */
+    float[] segmentBounds() {
+        if (items.isEmpty() || fsCharCum == null) return null;
+        String ar = items.get(here() ? Math.min(DzikirService.index, items.size() - 1) : cur).arabic;
+        if (ar.equals(segText)) return segBounds;
+        segText = ar;
+        segBounds = null;
+        java.util.List<Integer> cuts = new java.util.ArrayList<>();
+        String basmalah = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ";
+        if (ar.startsWith(basmalah)) cuts.add(basmalah.length());
+        for (int i = 0; i < ar.length(); i++) {
+            if (ar.charAt(i) == '(') {
+                int close = ar.indexOf(')', i);
+                if (close > i && close - i <= 4) cuts.add(close + 1);
+            }
+        }
+        if (cuts.size() < 2) return null;
+        float[] bounds = new float[cuts.size() + 1];
+        bounds[0] = 0f;
+        for (int i = 0; i < cuts.size(); i++) bounds[i + 1] = fsCharCum[Math.min(cuts.get(i), ar.length())];
+        bounds[bounds.length - 1] = 1f;
+        segBounds = bounds;
+        return segBounds;
     }
 
     /** TextView Arab layar penuh dengan sapuan warna kanan-ke-kiri di atas teks dasar. */

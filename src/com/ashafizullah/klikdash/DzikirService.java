@@ -45,15 +45,67 @@ public class DzikirService extends Service
     static final List<Runnable> listeners = new ArrayList<>();
     static DzikirService instance;
 
-    /** Kemajuan satu putaran bacaan (0..1) melintasi potongan audionya, untuk sapuan warna layar penuh. */
-    static float positionFrac() {
+    /** Potongan audio yang sedang diputar: indeks, jumlah, nama, dan kemajuan di dalamnya (0..1). */
+    static int clipIndex() { return instance != null ? instance.clip : 0; }
+
+    static int clipCount() {
+        return instance != null && !instance.items.isEmpty()
+                ? Math.max(1, instance.items.get(index).audio.length) : 1;
+    }
+
+    static String clipName(int i) {
+        if (instance == null || instance.items.isEmpty()) return "";
+        String[] a = instance.items.get(index).audio;
+        return i >= 0 && i < a.length ? a[i] : "";
+    }
+
+    static float clipFrac() {
         try {
-            if (instance == null || instance.player == null || instance.items.isEmpty()) return 0f;
-            int clips = Math.max(1, instance.items.get(index).audio.length);
+            if (instance == null || instance.player == null) return 0f;
             int dur = instance.player.getDuration(), pos = instance.player.getCurrentPosition();
-            float inClip = dur > 0 ? Math.max(0f, Math.min(1f, (pos - 120f) / Math.max(1f, dur - 350f))) : 0f;
-            return Math.max(0f, Math.min(1f, (instance.clip + inClip) / clips));
+            return dur > 0 ? Math.max(0f, Math.min(1f, (pos - 120f) / Math.max(1f, dur - 350f))) : 0f;
         } catch (Exception e) { return 0f; }
+    }
+
+    private static final java.util.Map<String, Integer> clipDurations = new java.util.HashMap<>();
+
+    static int clipDuration(String name) {
+        Integer cached = clipDurations.get(name);
+        if (cached != null) return cached;
+        int dur = 0;
+        try {
+            java.io.File f = instance != null ? DzikirAudio.file(instance, name) : null;
+            if (f != null && f.exists()) {
+                android.media.MediaMetadataRetriever r = new android.media.MediaMetadataRetriever();
+                r.setDataSource(f.getPath());
+                String v = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+                if (v != null) dur = Integer.parseInt(v);
+                r.release();
+            }
+        } catch (Exception ignored) { }
+        clipDurations.put(name, dur);
+        return dur;
+    }
+
+    /**
+     * Kemajuan satu putaran bacaan (0..1) ditimbang durasi asli tiap potongan audio;
+     * ta'awwudz pembuka tidak dihitung karena tidak ada di teks bacaan.
+     */
+    static float positionFrac() {
+        if (instance == null || instance.items.isEmpty()) return 0f;
+        String[] audio = instance.items.get(index).audio;
+        long total = 0, done = 0;
+        for (int i = 0; i < audio.length; i++) {
+            if (audio[i].endsWith("audhubillah")) continue;
+            int d = clipDuration(audio[i]);
+            if (d <= 0) d = 1000;
+            total += d;
+            if (i < instance.clip) done += d;
+            else if (i == instance.clip) done += Math.round(d * clipFrac());
+        }
+        if (total <= 0) return 0f;
+        if (instance.clip < audio.length && audio[instance.clip].endsWith("audhubillah")) return 0f;
+        return Math.max(0f, Math.min(1f, done / (float) total));
     }
 
     static void notifyListeners() {
