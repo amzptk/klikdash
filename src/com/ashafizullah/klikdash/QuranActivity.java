@@ -9,12 +9,15 @@ import android.graphics.Path;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -62,10 +65,13 @@ public class QuranActivity extends Activity {
     int[] have = new int[QuranData.SURAH_COUNT + 1];
     PlayKey kPrev, kPlay, kNext;
     // Layar penuh ayat yang sedang diputar: teks Arab sebesar yang muat di layar.
-    LinearLayout fsRoot;
+    LinearLayout fsRoot, fsTop, fsControls;
     TextView fsMeta, fsArab, fsLatin, fsIndo;
     PlayKey kPrevFs, kPlayFs, kNextFs;
     boolean fullScreen;
+    /** Tombol navigasi layar penuh hilang sendiri bila layar tidak disentuh beberapa detik. */
+    final Handler fsHandler = new Handler(Looper.getMainLooper());
+    final Runnable fsHide = this::hideFsControls;
 
     final Runnable onService = this::refreshPlayer;
 
@@ -598,7 +604,7 @@ public class QuranActivity extends Activity {
         fsRoot.setClickable(true);
         fsRoot.setVisibility(View.GONE);
 
-        LinearLayout top = new LinearLayout(this);
+        LinearLayout top = fsTop = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         fsMeta = text("", fMonoBold, 13, AMBER);
@@ -633,7 +639,7 @@ public class QuranActivity extends Activity {
         il.topMargin = px(10);
         fsRoot.addView(fsIndo, il);
 
-        LinearLayout controls = new LinearLayout(this);
+        LinearLayout controls = fsControls = new LinearLayout(this);
         controls.setOrientation(LinearLayout.HORIZONTAL);
         controls.setGravity(Gravity.CENTER);
         kPrevFs = new PlayKey(PlayKey.PREV, () -> QuranService.send(this, QuranService.ACTION_PREV));
@@ -649,6 +655,31 @@ public class QuranActivity extends Activity {
         controls.addView(kNextFs, new LinearLayout.LayoutParams(px(92), px(72)));
         fsRoot.addView(controls, cl);
         return fsRoot;
+    }
+
+    /** Sentuhan apa pun di layar penuh memunculkan lagi tombol navigasi dan mengulang hitung mundurnya. */
+    @Override public boolean dispatchTouchEvent(MotionEvent e) {
+        if (fullScreen && e.getActionMasked() == MotionEvent.ACTION_DOWN) pokeFsControls();
+        return super.dispatchTouchEvent(e);
+    }
+
+    void pokeFsControls() {
+        if (fsTop == null) return;
+        for (View v : new View[]{fsTop, fsControls}) {
+            v.animate().cancel();
+            v.setVisibility(View.VISIBLE);
+            v.setAlpha(1f);
+        }
+        fsHandler.removeCallbacks(fsHide);
+        fsHandler.postDelayed(fsHide, 3500);
+    }
+
+    void hideFsControls() {
+        if (!fullScreen || fsTop == null) return;
+        for (View v : new View[]{fsTop, fsControls}) {
+            v.animate().alpha(0f).setDuration(350)
+                    .withEndAction(() -> v.setVisibility(View.INVISIBLE)).start();
+        }
     }
 
     /** Ketuk LAYAR PENUH: bila belum ada bacaan aktif, mulai putar surah yang tampil, lalu tampilkan ayatnya. */
@@ -668,6 +699,7 @@ public class QuranActivity extends Activity {
         if (!QuranData.loaded()) return;
         fullScreen = true;
         fsRoot.setVisibility(View.VISIBLE);
+        pokeFsControls();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -678,6 +710,7 @@ public class QuranActivity extends Activity {
 
     void closeFullScreen() {
         fullScreen = false;
+        fsHandler.removeCallbacks(fsHide);
         fsRoot.setVisibility(View.GONE);
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
