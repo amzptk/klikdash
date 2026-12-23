@@ -33,6 +33,7 @@ import java.util.Locale;
 import static com.ashafizullah.klikdash.HomeActivity.AMBER;
 import static com.ashafizullah.klikdash.HomeActivity.BG;
 import static com.ashafizullah.klikdash.HomeActivity.DIM;
+import static com.ashafizullah.klikdash.HomeActivity.HOT;
 import static com.ashafizullah.klikdash.HomeActivity.FAINT;
 import static com.ashafizullah.klikdash.HomeActivity.LINE;
 import static com.ashafizullah.klikdash.HomeActivity.PANEL;
@@ -534,7 +535,7 @@ public class SettingsActivity extends Activity {
         list.addView(row(getString(R.string.update_title_row), getString(R.string.update_desc, ver, checked == 0
                         ? getString(R.string.update_never_checked) : getString(R.string.update_last_checked, ago(this, checked))),
                 updateKey));
-        boolean au = prefs.getBoolean("autoUpdate", false);
+        boolean au = HomeUpdate.enabled(prefs);
         list.addView(row(getString(R.string.update_auto_title), getString(R.string.update_auto_desc),
                 key(getString(R.string.settings_on), au, () -> setAutoUpdate(true)),
                 key(getString(R.string.settings_off), !au, () -> setAutoUpdate(false))));
@@ -1074,6 +1075,7 @@ public class SettingsActivity extends Activity {
             list.addView(row(getString(R.string.account_trips_title), tripsStatus(on),
                     key(getString(R.string.settings_on), on, () -> { Account.setTripsOn(this, true); rebuildKeepScroll(TAB_ACCOUNT); }),
                     key(getString(R.string.settings_off), !on, () -> { Account.setTripsOn(this, false); rebuildKeepScroll(TAB_ACCOUNT); })));
+            list.addView(encryptionPanel());
             View guardTest = key(getString(R.string.carguard_test), false, () -> CarGuard.test(this));
             list.addView(CarGuard.permissionsOk(this) || (CarGuard.config(this) == null && !CarGuard.settingsLockOn(this))
                     ? row(getString(R.string.carguard_title), CarGuard.status(this), guardTest)
@@ -1093,6 +1095,51 @@ public class SettingsActivity extends Activity {
         }
         list.addView(row(getString(R.string.account_privacy_title), getString(R.string.account_privacy_desc)));
         return scroll(list);
+    }
+
+    /** Enkripsi lokasi mobil yang sudah terhubung: status, dan QR untuk mengaktifkannya dari HP. */
+    View encryptionPanel() {
+        Account.Offer o = Account.offer;
+        boolean on = CarCrypt.on(this), rescan = CarCrypt.needsScan(this);
+        if (o == null) {
+            boolean auto = CarCrypt.unverified(this);
+            String desc = getString(rescan ? auto ? R.string.account_enc_rescan_auto : R.string.account_enc_rescan
+                    : !on ? R.string.account_enc_off : auto ? R.string.account_enc_auto : R.string.account_enc_on);
+            return on && !rescan && !auto ? row(getString(R.string.account_enc_title), desc)
+                    : row(getString(R.string.account_enc_title), desc,
+                            key(getString(on && !rescan ? R.string.account_enc_verify : R.string.account_enc_enable), !on || rescan, () -> Account.startOffer(this)));
+        }
+        if (o.url == null) {
+            return row(getString(R.string.account_enc_title), getString(o.failed ? R.string.account_pair_offline : R.string.account_enc_wait),
+                    key(getString(R.string.common_cancel).toUpperCase(Lang.locale()), false, Account::cancelOffer));
+        }
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(narrow ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        r.setPadding(0, px(20), 0, px(24));
+        QrCode q = QrCode.encode(o.url);
+        if (q != null) r.addView(HelpVideo.qrCard(this, new QrCode.QrDrawable(q), getString(R.string.account_scan), null), new LinearLayout.LayoutParams(WRAP, WRAP));
+        LinearLayout side = column();
+        side.addView(text(getString(R.string.account_enc_title), fBold, 24, TEXT));
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(MATCH, WRAP);
+        dl.topMargin = px(8);
+        side.addView(paragraph(getString(o.verify ? R.string.account_enc_verify_steps : R.string.account_enc_steps)), dl);
+        LinearLayout keys = new LinearLayout(this);
+        keys.addView(key(getString(R.string.common_cancel).toUpperCase(Lang.locale()), false, Account::cancelOffer), new LinearLayout.LayoutParams(WRAP, px(52)));
+        if (o.verify) {
+            LinearLayout.LayoutParams vl = new LinearLayout.LayoutParams(WRAP, px(52));
+            vl.leftMargin = px(8);
+            keys.addView(key(getString(R.string.account_enc_verified), true, () -> Account.verified(this)), vl);
+        }
+        LinearLayout.LayoutParams kl = new LinearLayout.LayoutParams(WRAP, WRAP);
+        kl.topMargin = px(20);
+        side.addView(keys, kl);
+        LinearLayout.LayoutParams sl = narrow ? new LinearLayout.LayoutParams(MATCH, WRAP) : new LinearLayout.LayoutParams(0, WRAP, 1f);
+        if (narrow) sl.topMargin = px(20); else sl.leftMargin = px(32);
+        r.addView(side, sl);
+        LinearLayout wrap = column();
+        wrap.addView(r, new LinearLayout.LayoutParams(MATCH, WRAP));
+        wrap.addView(rule(), ruleParams(true, 0, 0));
+        return wrap;
     }
 
     String tripsStatus(boolean on) {
@@ -1137,12 +1184,19 @@ public class SettingsActivity extends Activity {
             LinearLayout.LayoutParams cdl = new LinearLayout.LayoutParams(MATCH, WRAP);
             cdl.topMargin = px(8);
             side.addView(cd, cdl);
+            boolean wrong = p.enc == Account.Pairing.ENC_WRONG;
+            TextView enc = paragraph(getString(wrong ? R.string.account_enc_wrong : p.enc == Account.Pairing.ENC_OK
+                    ? R.string.account_enc_confirm : R.string.account_enc_none));
+            enc.setTextColor(p.enc == Account.Pairing.ENC_OK ? AMBER : wrong ? HOT : TEXT);
+            LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(MATCH, WRAP);
+            el.topMargin = px(12);
+            side.addView(enc, el);
             LinearLayout answer = new LinearLayout(this);
             answer.addView(key(getString(R.string.account_reject), false, () -> Account.confirm(this, p, false)),
                     new LinearLayout.LayoutParams(WRAP, px(52)));
             LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(WRAP, px(52));
             al.leftMargin = px(8);
-            answer.addView(key(getString(R.string.account_approve), true, () -> Account.confirm(this, p, true)), al);
+            if (!wrong) answer.addView(key(getString(R.string.account_approve), true, () -> Account.confirm(this, p, true)), al);
             LinearLayout.LayoutParams ansl = new LinearLayout.LayoutParams(WRAP, WRAP);
             ansl.topMargin = px(20);
             side.addView(answer, ansl);
