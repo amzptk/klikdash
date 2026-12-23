@@ -455,7 +455,9 @@ public class QuranActivity extends Activity {
         bar.addView(np, new LinearLayout.LayoutParams(0, WRAP, 1f));
 
         // Pilihan layar penuh untuk ayat yang sedang diputar (juga memulai putaran bila belum ada).
-        cFull = chip(narrow ? "⛶" : "⛶  " + getString(R.string.quran_fullscreen), this::openFullScreen);
+        // Selalu berlabel dan menyala amber: ikon ⛶ saja mudah terlewat di layar sempit/emulator.
+        cFull = chip("⛶  " + getString(R.string.quran_fullscreen), this::openFullScreen);
+        cFull.setOn(true);
         LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(WRAP, px(64));
         fl.rightMargin = px(12);
         bar.addView(cFull, fl);
